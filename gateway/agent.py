@@ -63,6 +63,20 @@ def tls_context(cfg):
     return ctx
 
 
+def newest(paths):
+    """The newest build wins. A plain string sort gets versions wrong
+    (lexically 26.99 > 26.100), so order by the file's mtime -- an extension
+    update writes a fresh binary -- with the path as a stable tie-break."""
+    paths = list(paths)
+    if not paths:
+        return paths
+    try:
+        paths.sort(key=lambda q: (os.path.getmtime(q), q))
+    except OSError:
+        paths.sort()
+    return paths
+
+
 def resolve_codex(want):
     """Find the codex binary.
 
@@ -97,12 +111,12 @@ def resolve_codex(want):
             pats[-1] += name
         pats += [os.path.join(home, ".local/bin/codex"), "/usr/local/bin/codex"]
     for p in pats:
-        cands = [c for c in sorted(glob.glob(p))
-                 if os.path.isfile(c) and not shim(c) and os.access(c, os.X_OK)]
+        cands = newest([c for c in glob.glob(p)
+                        if os.path.isfile(c) and not shim(c) and os.access(c, os.X_OK)])
         if cands:
             return cands[-1]
     if os.name == "nt":
-        cands = windows_codex(want)
+        cands = newest(windows_codex(want))
         if cands:
             return cands[-1]
     return want

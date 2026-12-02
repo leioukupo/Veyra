@@ -40,6 +40,7 @@ cd /root/myrepo && curl -fsSL https://hub.example.com/install-agent.sh | \
 #   AGENT_TOKEN：hub 机器上 `grep agent_token gateway/hub.config`；不给 --token 脚本会问
 #   装完机器进「待批准」：在笔的网页「Hub 机器」卡（或 hub 状态页）点「批准」即接入
 # Windows: iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile ia.ps1
+#          （计划任务 VeyraAgent：AtLogOn + 每 5 分钟兜底；守护脚本 agent-loop.cmd，日志 agent.log）
 #          cd C:\repos\myrepo; .\ia.ps1 -Token <AGENT_TOKEN>
 gateway/deploy/install-agent.sh --hub <云hub>:8765 --token <AGENT_TOKEN>   # 有本地 checkout 时
 gateway/start.sh                             # 本机同时跑 hub+agent（本地联调，循环守护）
