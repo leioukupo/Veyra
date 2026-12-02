@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""Veyra codex agent -- runs next to a codex checkout and dials out to the hub.
+
+The agent owns the codex process (see `codex_core.py`) and translates hub
+commands into codex calls, streaming codex events back to the hub:
+
+    hub -> agent : run{text,id} | approve{approval_id,id} | deny{approval_id,id}
+                   | stop{id} | reset{id} | ping{want_status}
+    agent -> hub : status{...} | event{event:{...}} | ack{id,ok,error} | pong
+
+Identity: a random `agent.id` generated on first run and persisted, which the
+hub pins in its registry. Pairing uses the shared `agent_token`, proven with a
+fresh nonce from the hub -- the token itself is never put on the wire.
+"""
+import argparse
+import asyncio
+import json
+import os
+import platform
+import shutil
+import socket
+import sys
+import uuid
+
+import websockets
+
+import codex_core
+from veyra_net import (AGENT_PATH, PROTOCOL, Backoff, RpcChannel, auth_mac,
+                       consteq, jloads, load_config, log, new_token,
+                       parse_endpoint)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PENDING_WAIT = 12   # s between retries while a hub waits for approval
+DEFAULTS = {
+    "hub": "127.0.0.1:8765",         # host[:port] of the hub
+    "token": "",                     # hub's pairing token (see hub_state.json)
+    "name": "",                      # label shown on the pen / hub page
+    "id_file": "agent.id",
+    "workdir": "/root/Veyra",
+    "codex_bin": "/root/.vscode-server/extensions/openai.chatgpt-26.1021.22027-linux-x64/bin/linux-x86_64/codex.real",
+    # these boxes are meant to run codex with full access: no sandbox, no prompts
+    "sandbox": "danger-full-access",
+    "approval": "never",
+    # where codex keeps its own rollout journals ("" = $CODEX_HOME or ~/.codex)
+    "codex_home": "",
+    # TLS for a public hub: pin the hub CA/cert with tls_ca (recommended);
+    # tls_insecure=1 skips verification, which is only ever fine for a lab hub
+    "tls_ca": "",
+    "tls_insecure": "0",
+}
+
+
+def tls_context(cfg):
+    import ssl as _ssl
+    ctx = _ssl.create_default_context()
+    ca = cfg.get("tls_ca") or ""
+    if ca:
+        ctx.load_verify_locations(cafile=ca)
+    if cfg.get("tls_insecure") == "1":
+        ctx.check_hostname = False
+        ctx.verify_mode = _ssl.CERT_NONE
+        log("agent", "tls: certificate verification DISABLED (dev only)")
+    return ctx
+
+
+def resolve_codex(want):
+    """Find the codex binary.
+
+    The VS Code extension path changes on every upgrade, so a stale
+    `codex_bin=...` must not take the agent down: fall back to PATH, then to the
+    newest openai.chatgpt-* extension build on this machine.
+    """
+    want = (want or "").strip()
+    if want and not shim(want):
+        # an absolute path is taken at face value; a bare name goes through PATH.
+        # (An agent installed next to codex has a ./codex in its own cwd, and a
+        # relative path would be resolved against the run's workdir instead.)
+        w = want if os.path.isabs(want) else shutil.which(want)
+        if w and os.path.isfile(w) and os.access(w, os.X_OK):
+            return os.path.abspath(w)
+    names = [n for n in (want, "codex", "codex.real") if n]
+    if os.name == "nt":
+        names = [n + ".exe" for n in names] + names
+    for name in names:
+        w = shutil.which(name)
+        if w and not shim(w):
+            return w
+    # `codex*` also matches helpers (codex-code-mode-host, codex-path...), so the
+    # entry points are searched in order and the newest extension build wins.
+    import glob
+    homes = ["/root/.vscode-server", os.path.expanduser("~/.vscode-server"),
+             os.path.expanduser("~")]
+    pats = []
+    for home in homes:
+        for name in ("codex", "codex.real", "codex-cli"):
+            pats.append(os.path.join(home, "extensions/openai.chatgpt-*/bin/*/"))
+            pats[-1] += name
+        pats += [os.path.join(home, ".local/bin/codex"), "/usr/local/bin/codex"]
+    for p in pats:
+        cands = [c for c in sorted(glob.glob(p))
+                 if os.path.isfile(c) and not shim(c) and os.access(c, os.X_OK)]
+        if cands:
+            return cands[-1]
+    if os.name == "nt":
+        cands = windows_codex(want)
+        if cands:
+            return cands[-1]
+    return want
+
+
+def shim(path):
+    """A Windows npm/VS Code launcher (.cmd/.bat): CreateProcess cannot run it,
+    and wrapping it in cmd.exe would make terminate() kill the wrapper and leave
+    codex behind, so treat it as unusable and keep looking for the .exe."""
+    return os.name == "nt" and str(path).lower().endswith((".cmd", ".bat"))
+
+
+def windows_codex(want):
+    """codex.exe from an npm global install, a standalone install, or the VS
+    Code extension (bin/<platform>/codex.exe). Newest path wins."""
+    import glob
+    roots = [os.path.expandvars("%APPDATA%/npm/node_modules/@openai"),
+             os.path.expandvars("%LOCALAPPDATA%/Programs"),
+             os.path.expandvars("%LOCALAPPDATA%/codex"),
+             os.path.expanduser("~/.vscode/extensions")]
+    found = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for pat in ("**/codex.exe", "openai.chatgpt-*/bin/*/codex.exe"):
+            for hit in sorted(glob.glob(os.path.join(root, pat), recursive=True)):
+                if os.path.isfile(hit):
+                    found.append(hit)
+    if not found and want and not shim(want):
+        log("agent", "codex not found; set codex_bin to codex.exe (not the npm",
+            "shim). Searched:", ", ".join(roots))
+    return found
+
+
+def probe(cfg):
+    """Print what this machine would actually run, and exit. Installers use it
+    to answer 'is codex already here?' without duplicating the search rules."""
+    found = resolve_codex(cfg.get("codex_bin"))
+    version, mode = "", "missing"
+    if found:
+        import subprocess
+        try:
+            out = subprocess.run([found, "--version"], capture_output=True, timeout=15,
+                                 text=True, cwd=cfg.get("workdir") or HERE)
+            version = (out.stdout or out.stderr or "").strip().splitlines()[0] if \
+                      (out.stdout or out.stderr) else ""
+            mode = "ok"
+        except Exception as e:
+            version = str(e)
+            mode = "unusable"
+    workdir = (cfg.get("workdir") or "").strip() or HERE
+    info = {"codex_bin": found or "", "codex_version": version, "codex_mode": mode,
+            "workdir": workdir, "workdir_ok": os.path.isdir(workdir),
+            "python": sys.version.split()[0], "os": os.name,
+            "websockets": _ws_version()}
+    print(json.dumps(info, ensure_ascii=False, indent=2))
+    return 0 if found and mode == "ok" and info["workdir_ok"] else 1
+
+
+def _ws_version():
+    try:
+        import websockets
+        return getattr(websockets, "__version__", "?")
+    except Exception:
+        return "MISSING"
+
+
+def load_or_make_id(path):
+    if os.path.exists(path):
+        v = open(path, encoding="utf-8").read().strip()
+        if v:
+            return v
+    v = uuid.uuid4().hex
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, v.encode())
+        os.close(fd)
+    except Exception:
+        pass
+    return v
+
+
+class Agent:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        if not (cfg.get("workdir") or "").strip():
+            cfg["workdir"] = HERE
+            log("agent", "workdir not set, using the agent dir:", HERE)
+        if not os.path.isdir(cfg["workdir"]):
+            log("agent", "workdir", cfg["workdir"], "does not exist")
+        found = resolve_codex(cfg["codex_bin"])
+        if found != cfg["codex_bin"]:
+            log("agent", "codex_bin", repr(cfg["codex_bin"]), "->", repr(found)
+                if found else "NOT FOUND")
+        cfg["codex_bin"] = found
+        codex_core.configure({k: cfg[k] for k in
+                              ("workdir", "codex_bin", "sandbox", "approval")})
+        self.agent_id = load_or_make_id(
+            cfg["id_file"] if os.path.isabs(cfg["id_file"])
+            else os.path.join(HERE, cfg["id_file"]))
+        self.name = cfg["name"] or socket.gethostname() or self.agent_id[:8]
+        self.codex = None
+        self.mode = None
+        self.version = "unknown"
+        self.busy = False
+        self.ws = None
+        self.rpc = None
+        self.run_id = None           # the in-flight codex run, for stale acks
+        self.running = True
+
+    # ------------------------------------------------------------ codex
+
+    async def ensure_codex(self):
+        if self.codex is not None:
+            proc = getattr(self.codex, "proc", None)
+            if proc is not None and getattr(proc, "returncode", None) is not None:
+                log("agent", "codex died (rc=%s), restarting" % proc.returncode)
+                self.codex = None
+            elif proc is None and isinstance(self.codex, codex_core.CodexAppServer):
+                self.codex = None
+        if self.codex is not None:
+            return True
+        sink = self.emit
+        try:
+            app = codex_core.CodexAppServer(sink)
+            if await app.start():
+                self.codex, self.mode = app, "app-server"
+                self.version = app.version
+                log("agent", "codex app-server ready:", self.version)
+                return True
+            await app.stop()
+        except Exception as e:
+            log("agent", "app-server failed:", repr(e))
+        try:
+            ex = codex_core.CodexExec(sink)
+            if await ex.start():
+                self.codex, self.mode = ex, "exec"
+                self.version = ex.version
+                log("agent", "codex exec fallback:", self.version)
+                return True
+        except Exception as e:
+            log("agent", "codex exec failed:", repr(e))
+        self.codex, self.mode = None, None
+        self.version = "unavailable"
+        log("agent", "codex unavailable:", repr(self.cfg["codex_bin"]),
+            "(the agent stays connected; runs will report it)")
+        return False
+
+    async def emit(self, e):
+        """codex event -> hub (the hub re-broadcasts it to routed pens)."""
+        if e.get("type") in ("final", "error") or (e.get("type") == "state"
+                                                   and e.get("s") in
+                                                   ("done", "error", "idle")):
+            self.busy = False
+        ws = self.ws
+        if ws is None:
+            return                      # mid-reconnect: the turn is orphaned
+        try:
+            await ws.send(json.dumps({"type": "event", "event": e},
+                                     ensure_ascii=False))
+        except Exception as err:
+            log("agent", "emit failed:", repr(err))
+
+    async def do(self, m):
+        """Handle one hub command; returns (ok, error)."""
+        t = m.get("type")
+        if t == "run":
+            text = (m.get("text") or "").strip()
+            if not text:
+                return False, "empty prompt"
+            if self.busy:
+                return False, "busy: a run is already active"
+            if not await self.ensure_codex():
+                return False, "codex unavailable on %s" % self.name
+            c = self.codex
+            try:
+                if isinstance(c, codex_core.CodexAppServer):
+                    if c.new_thread_next or c.thread_id is None:
+                        if not await c.new_thread():
+                            return False, "codex thread/start failed"
+                    if await c.start_turn(text) is None:
+                        return False, "codex turn/start failed"
+                else:
+                    await c.new_thread()
+                    if await c.start_turn(text) is None:
+                        return False, "codex exec failed"
+            except Exception as e:
+                return False, "codex: %r" % (e,)
+            self.busy = True
+            log("agent", "run started:", text[:120])
+            return True, None
+        if t in ("approve", "deny"):
+            if self.codex is None:
+                return False, "no codex session"
+            aid = m.get("approval_id") or m.get("rid") or m.get("id")
+            self.codex.respond_approval(str(aid or ""), t == "approve")
+            log("agent", t, "sent for approval", aid)
+            return True, None
+        if t == "stop":
+            if self.codex is not None:
+                await self.codex.interrupt()
+            self.busy = False
+            self.run_id = None
+            log("agent", "stopped")
+            return True, None
+        if t in ("sessions_req", "session_req", "session_archive_req",
+                 "session_del_req"):
+            # reading hundreds of rollout files must not stall the codex pipe:
+            # answer as an event, from a worker thread
+            asyncio.ensure_future(self.serve_sessions(t, m))
+            return True, None
+        if t == "reset":
+            if not await self.ensure_codex():
+                return False, "codex unavailable"
+            if isinstance(self.codex, codex_core.CodexAppServer):
+                self.codex.new_thread_next = True
+            log("agent", "thread reset (next run starts a new one)")
+            return True, None
+        return False, "unknown command %r" % t
+
+    async def serve_sessions(self, kind, m):
+        """List / read the codex conversations already recorded on this machine."""
+        try:
+            import codex_sessions as cs
+            loop = asyncio.get_event_loop()
+            if kind == "sessions_req":
+                rows = await loop.run_in_executor(
+                    None, cs.list_sessions, self.cfg, m.get("limit") or 30,
+                    m.get("workdir") or "")
+                log("agent", "sessions:", len(rows), "under",
+                    ",".join(cs.sessions_root(self.cfg)))
+                await self.emit({"type": "sessions", "sessions": rows,
+                                 "rid": m.get("id"),
+                                 "roots": cs.sessions_root(self.cfg)})
+            elif kind == "session_archive_req":
+                res = await loop.run_in_executor(None, cs.archive_session,
+                                                 self.cfg, m.get("key") or "")
+                await self.emit({"type": "session_op", "op": "archive",
+                                 "key": m.get("key"), "rid": m.get("id"),
+                                 "ok": bool(res.get("ok")),
+                                 "error": res.get("error") or "",
+                                 "path": res.get("path") or ""})
+                log("agent", "archive session", str(m.get("key"))[-24:],
+                    "ok" if res.get("ok") else res.get("error"))
+            elif kind == "session_del_req":
+                res = await loop.run_in_executor(None, cs.delete_session,
+                                                 self.cfg, m.get("key") or "")
+                await self.emit({"type": "session_op", "op": "delete",
+                                 "key": m.get("key"), "rid": m.get("id"),
+                                 "ok": bool(res.get("ok")),
+                                 "error": res.get("error") or ""})
+                log("agent", "delete session", str(m.get("key"))[-24:],
+                    "ok" if res.get("ok") else res.get("error"))
+            else:
+                d = await loop.run_in_executor(
+                    None, cs.session_detail, self.cfg,
+                    m.get("session") or m.get("key") or "",
+                    m.get("max_msgs") or 60)
+                if d is None:
+                    await self.emit({"type": "error", "rid": m.get("id"),
+                                     "message": "no such codex session"})
+                else:
+                    await self.emit({"type": "session", "session": d,
+                                     "rid": m.get("id")})
+        except Exception as e:
+            log("agent", "sessions failed:", repr(e))
+            await self.emit({"type": "error", "rid": m.get("id"),
+                             "message": "sessions: %r" % e})
+
+    def status(self):
+        st = {"type": "status", "name": self.name, "host": socket.gethostname(),
+              "platform": platform.system().lower(), "workdir": self.cfg["workdir"],
+              "codex": self.version, "mode": self.mode or "none",
+              "busy": self.busy, "protocol": PROTOCOL,
+              "agent_version": "veyra-agent/1.0"}
+        try:
+            st["load1"] = round(os.getloadavg()[0], 2)
+        except Exception:
+            pass
+        try:
+            du = shutil.disk_usage(self.cfg["workdir"])
+            st["disk_free_gb"] = round(du.free / 1e9, 1)
+        except Exception:
+            pass
+        return st
+
+    # ------------------------------------------------------------- connect
+
+    async def run_forever(self):
+        bo = Backoff()
+        while self.running:
+            try:
+                await self.connect_once()
+                bo.reset()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log("agent", "hub session ended:", repr(e))
+            if not self.running:
+                break
+            d = bo.next()
+            log("agent", "reconnecting to hub in %.0fs" % d)
+            await asyncio.sleep(d)
+        if self.codex is not None:
+            await self.codex.stop()
+
+    async def connect_once(self):
+        token = self.cfg["token"]
+        if not token:
+            log("agent", "no pairing token: copy hub_state.json agent_token "
+                         "into agent.config (token=...)")
+        scheme, host, port, extra = parse_endpoint(self.cfg["hub"], 8765)
+        url = "%s://%s:%d%s" % (scheme, host, port, extra or AGENT_PATH)
+        log("agent", "dialing hub", url, "as", self.name)
+        ctx = tls_context(self.cfg) if scheme == "wss" else None
+        async with websockets.connect(url, ssl=ctx, ping_interval=20,
+                                      ping_timeout=20, close_timeout=5,
+                                      max_size=2 ** 21) as ws:
+            self.ws = ws
+            self.rpc = RpcChannel(ws, "hub")
+            first = jloads(await asyncio.wait_for(ws.recv(), timeout=20)) or {}
+            if first.get("type") != "challenge":
+                log("agent", "hub spoke first with", first.get("type"))
+                return
+            nonce = first.get("nonce") or ""
+            if not consteq(first.get("hub_mac"),
+                           auth_mac(token, "hub", nonce)):
+                log("agent", "hub failed the token challenge -- refusing "
+                             "(wrong token or an impostor hub)")
+                return
+            await ws.send(json.dumps({
+                "type": "auth", "agent_id": self.agent_id, "name": self.name,
+                "mac": auth_mac(token, "agent", nonce, self.agent_id),
+                "info": self.status()}, ensure_ascii=False))
+            ok = jloads(await asyncio.wait_for(ws.recv(), timeout=20)) or {}
+            if ok.get("type") == "auth_pending":
+                # A hub with closed enrolment keeps us in its pending queue: keep
+                # dialing so the operator can approve this machine from the hub
+                # page or the pen's Codex card, and we join straight away.
+                log("agent", "hub knows this machine but has not approved it:",
+                    ok.get("message") or "")
+                log("agent", "approve it (agent_id", self.agent_id[:8] + "...) -- retrying in",
+                    PENDING_WAIT, "s")
+                await asyncio.sleep(PENDING_WAIT)
+                return
+            if ok.get("type") != "auth_ok":
+                log("agent", "hub rejected the agent:",
+                    (ok.get("message") or ok.get("type")))
+                await asyncio.sleep(4)          # avoid an enrolment-flap loop
+                return
+            log("agent", "paired with hub, agent_id", self.agent_id[:8])
+            await self.ensure_codex()
+            await ws.send(json.dumps(self.status(), ensure_ascii=False))
+            await self.read_loop(ws)
+
+    async def read_loop(self, ws):
+        async for raw in ws:
+            m = jloads(raw)
+            if m is None:
+                continue
+            if self.rpc.resolve(m):
+                continue
+            t = m.get("type")
+            if t == "ping":
+                if self.codex is None:
+                    await self.ensure_codex()      # a fixed codex_bin heals itself
+                await ws.send(json.dumps({"type": "pong"}))
+                if m.get("want_status"):
+                    await ws.send(json.dumps(self.status(), ensure_ascii=False))
+            elif t in ("run", "approve", "deny", "stop", "reset",
+                       "sessions_req", "session_req", "session_archive_req",
+                       "session_del_req"):
+                ok, err = await self.do(m)
+                await ws.send(json.dumps({"type": "ack",
+                                          "id": str(m.get("id") or ""),
+                                          "ok": ok, "error": err},
+                                         ensure_ascii=False))
+                await ws.send(json.dumps(self.status(), ensure_ascii=False))
+            elif t in ("ack", "pong", "auth_ok"):
+                pass
+            else:
+                log("agent", "unsolicited from hub:", str(m)[:160])
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=os.path.join(HERE, "agent.config"))
+    ap.add_argument("--hub", default=None)
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--token", default=None)
+    ap.add_argument("--workdir", default=None)
+    ap.add_argument("--codex_bin", default=None,
+                    help="override codex_bin for this run (used by --probe)")
+    ap.add_argument("--probe", action="store_true",
+                    help="print the resolved codex/deps for this machine and exit")
+    a = ap.parse_args()
+    cfg = load_config(a.config, DEFAULTS)
+    for k in ("hub", "name", "token", "workdir", "codex_bin"):
+        if getattr(a, k) is not None:
+            cfg[k] = getattr(a, k)
+    if a.probe:
+        import json
+        import sys
+        sys.exit(probe(cfg))
+    ag = Agent(cfg)
+    stop = asyncio.get_event_loop().create_future()
+    loop = asyncio.get_event_loop()
+    import signal
+    for s in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(s, stop.set_result, None)
+        except Exception:
+            pass
+    task = asyncio.ensure_future(ag.run_forever())
+    await stop
+    ag.running = False
+    task.cancel()
+    try:
+        await task
+    except Exception:
+        pass
+    log("agent", "bye")
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.get_event_loop().run_until_complete(main())
+    except KeyboardInterrupt:
+        pass

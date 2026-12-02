@@ -1,0 +1,23 @@
+# Veyra TS500 (RK3326) adc-keys keymap — v4 (2026-11-02)
+#
+# Raw keycodes actually reported by the vendor adc-keys driver:
+# the DT node declares home-key=202 / menu-key=203, but the driver reports them
+# with a +40 offset: main key -> 242, menu key -> 243 (raw getevent confirms;
+# the volume keys are reported as declared, 114/115). The 202/203 lines are kept
+# as insurance in case a future kernel/driver reports the DT-declared values.
+#
+# Vendor-style mapping (unchanged, so short presses behave exactly as before):
+#   short press -> native HOME / BACK in any app
+#   long press  -> main key (HOME) is intercepted by PhoneWindowManager and never
+#                  reaches a window, so com.veyra.pen cannot see it; the root
+#                  companion re-injects that hold as MENU (see
+#                  tools/src/com/veyra/keys/KeyDaemon.java). The menu key (BACK)
+#                  *is* delivered, so com.veyra.pen consumes it itself on long
+#                  press (talk) and leaves short presses to the framework.
+#   WAKE        -> a long press can wake the panel before the hold starts
+key 202  HOME  WAKE
+key 203  BACK  WAKE
+key 242  HOME  WAKE
+key 243  BACK  WAKE
+key 114  VOLUME_DOWN
+key 115  VOLUME_UP

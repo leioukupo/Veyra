@@ -1,0 +1,8 @@
+# Veyra pen: root-side key companion (see tools/README.md).
+# Installed to /system/etc/init/veyra.rc by tools/install-device.sh so that init
+# starts it at boot and respawns it if it ever dies - a shell started from
+# Magisk service.d gets killed with the service that launched it.
+service veyra_keyd /system/bin/sh /data/local/tmp/veyra/keyd-loop.sh
+    class core
+    user root
+    seclabel u:r:su:s0

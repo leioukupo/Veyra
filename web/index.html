@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veyra · TS500 设置</title>
+<style>
+:root{--bg:#101418;--card:#1a2129;--tx:#e8ecef;--dim:#8a94a0;--ac:#4cc2ff;--ok:#43d17a;--bad:#ff6b6b;--warn:#f5b453}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;padding:16px}
+h1{font-size:18px;margin:8px 0 16px}
+h1 small{color:var(--dim);font-weight:400;margin-left:8px}
+h2{font-size:14px;color:var(--dim);margin:18px 0 8px;text-transform:uppercase;letter-spacing:1px}
+.fleet table{border-collapse:collapse;width:100%;font-size:12px}
+.fleet th,.fleet td{text-align:left;padding:4px 8px;border-bottom:1px solid #1c2530}
+.fleet th{color:#8b98a5;font-weight:500}
+.fleet .pend{color:#d29922}
+.hist a.dim{color:#8b98a5;text-decoration:none;font-size:12px}
+.hist a.bad{color:#e0645c;text-decoration:none;font-size:12px}
+.hist{max-height:420px;overflow:auto;font-size:13px;line-height:1.5}
+.hist .e{padding:6px 8px;border-bottom:1px solid #161d26}
+.hist .who{color:#8b98a5;font-size:11px;margin-right:6px}
+.hist pre{margin:2px 0 0;white-space:pre-wrap;font:12px ui-monospace,monospace;color:#c9d5e1}
+.card{background:var(--card);border-radius:10px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}
+label{width:110px;flex:none;color:var(--dim)}
+input[type=text],input[type=password],input[type=number],select{flex:1;min-width:140px;background:#0d1116;border:1px solid #2a3440;border-radius:6px;color:var(--tx);padding:7px 10px;font-size:14px}
+input:focus,select:focus{outline:none;border-color:var(--ac)}
+.btn{background:#2a3440;border:0;border-radius:6px;color:var(--tx);padding:8px 14px;font-size:13px;cursor:pointer;flex:none}
+.btn:hover{background:#37455a}
+.btn.ac{background:var(--ac);color:#04121c;font-weight:600}
+.test{font-size:12px;padding:5px 10px}
+.res{font-size:12px;min-width:150px}
+.res.ok{color:var(--ok)} .res.bad{color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.cell{background:#0d1116;border-radius:8px;padding:10px;min-width:0;overflow:hidden}
+.cell.wide{grid-column:1/-1}
+.cell .k{color:var(--dim);font-size:12px;margin-bottom:4px}
+.cell .v{font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
+.cell .v.sm{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;font-weight:500;color:#a8bccf}
+.bar{height:6px;background:#0d1116;border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ac);border-radius:3px;transition:width .5s}
+.bar i.hot{background:var(--bad)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:baseline}
+.dot.warn{background:var(--warn)}
+.dot.up{background:var(--ok)} .dot.down{background:var(--bad)} .dot.idle{background:#4a5560}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#2a3440;padding:8px 18px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none}
+#toast.show{opacity:1}
+textarea{width:100%;min-height:210px;background:#0d1116;border:1px solid #2a3440;border-radius:6px;color:var(--tx);padding:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;resize:vertical}
+textarea:focus{outline:none;border-color:var(--ac)}
+.chatb{max-width:86%;margin:6px 0;padding:8px 12px;border-radius:10px;font-size:13px;word-break:break-word}
+.chatb.me{background:#243347;margin-left:auto;border-bottom-right-radius:3px}
+.chatb.ai{background:#0d1116;border:1px solid #223040;border-bottom-left-radius:3px}
+.hide{display:none}
+.kv{font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dim)}
+table.tools{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-align:left;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcell{color:var(--dim)}
+.twrap{max-height:440px;overflow:auto;border:1px solid #223040;border-radius:8px;padding:6px 10px;background:#0d1116}
+.tgrp{margin:10px 0 4px}
+.tgrp .h{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600;padding:3px 0;position:sticky;top:0;background:#0d1116;z-index:1}
+.tgrp .h:hover{color:var(--ac)}
+.tgrp .h .cnt{color:var(--dim);font-weight:400;font-size:12px}
+.tgrp .caret{width:12px;color:var(--dim);flex:none}
+.tips{color:var(--dim);font-size:12px;margin-top:4px}
+.tips code{background:#0d1116;padding:1px 5px;border-radius:4px}
+.md{font-size:13px;line-height:1.65;word-break:break-word}
+.md h3,.md h4,.md h5,.md h6{margin:.7em 0 .3em;font-size:14px;color:var(--tx);text-transform:none;letter-spacing:0}
+.md p{margin:.35em 0}
+.md ul,.md ol{margin:.35em 0;padding-left:22px}
+.md li{margin:.15em 0}
+.md code{background:#0d1116;padding:1px 5px;border-radius:4px;font:12px ui-monospace,Menlo,Consolas,monospace}
+.md pre{background:#0d1116;border-radius:8px;padding:10px;overflow:auto;margin:.5em 0}
+.md pre code{background:none;padding:0}
+.md table{border-collapse:collapse;margin:.5em 0;font-size:12px}
+.md th,.md td{border:1px solid #2a3440;padding:4px 9px;text-align:left}
+.md th{background:#0d1116;color:var(--dim)}
+.md blockquote{border-left:3px solid var(--ac);margin:.5em 0;padding:.1em 0 .1em 10px;color:var(--dim)}
+.md hr{border:0;border-top:1px solid #2a3440;margin:.7em 0}
+.md img{max-width:100%}
+.svgbox{margin:.5em 0;padding:8px;background:#0d1116;border-radius:8px;overflow:auto;text-align:center}
+.svgbox svg{max-width:100%;height:auto}
+</style>
+</head>
+<body>
+<h1>Veyra · TS500 设置 <small id="devinfo"></small></h1>
+
+<h2>笔上对话（文字 → AI，网页与笔屏同步）</h2>
+<div class="card">
+  <div id="chatlog" style="max-height:320px;overflow:auto"></div>
+  <div class="row">
+    <input type="text" id="chat_q" placeholder="输入内容，回车发送（走真实对话历史与 MCP；先在下方配好 AI 服务）"
+      onkeydown="if(event.key==='Enter')sendChat()">
+    <button class="btn ac" onclick="sendChat()">发送</button>
+    <span class="res" id="r_chat"></span>
+  </div>
+  <div class="tips">没有 ASR/TTS 也能用：这里打字 → 笔的 AI 页同步显示问答 → 回答写入对话记忆；配置了 TTS 才会朗读。</div>
+</div>
+
+<h2>AI 对话服务（OpenAI 兼容 · New API / DeepSeek）</h2>
+<div class="card">
+  <div class="row"><label>AI 服务</label>
+    <input type="text" id="ai_base" placeholder="https://你的网关/v1（OpenAI 兼容，填到版本路径，如 New API）">
+    <button class="btn test" onclick="test('ai','ai_base')">测试</button>
+    <span class="res" id="r_ai"></span></div>
+  <div class="row"><label>协议</label>
+    <select id="ai_api" style="max-width:190px">
+      <option value="chat">chat/completions</option>
+      <option value="responses">responses</option>
+    </select>
+    <button class="btn test" onclick="pickModels()">拉取模型</button>
+    <span class="res" id="r_models"></span></div>
+  <div class="row"><label>模型</label>
+    <input type="text" id="ai_model" placeholder="如 deepseek-chat / deepseek-reasoner / 网关里的模型名">
+    <select id="model_pick" style="max-width:230px" onchange="if(this.value)$('ai_model').value=this.value"></select></div>
+  <div class="row"><label>AI Key</label>
+    <input type="password" id="ai_key" placeholder="网关令牌（New API 的访问令牌 / sk-...），可留空">
+    <span class="tips" id="key_note"></span></div>
+  <div class="row"><label>流式</label>
+    <select id="ai_stream" style="max-width:280px">
+      <option value="0">关闭 · 一次性返回（DeepSeek / 多数 New API）</option>
+      <option value="1">开启 · SSE 逐字返回（端点确实支持时）</option>
+    </select>
+    <span class="tips">关闭时请求带 <code>stream:false</code>，整段回答一次性到达后上屏；开启时逐 token 上屏、逐句进 TTS。拿不准就选关闭。</span></div>
+  <div class="row"><label>思考强度</label>
+    <select id="ai_reasoning" style="max-width:220px">
+      <option value="default">跟随模型（不下发参数）</option>
+      <option value="none">无思考</option>
+      <option value="minimal">极简</option>
+      <option value="low">低</option>
+      <option value="medium">中</option>
+      <option value="high">高</option>
+      <option value="xhigh">极高</option>
+    </select>
+    <span class="tips">chat 协议下发 <code>reasoning_effort</code>、responses 协议下发 <code>reasoning.effort</code>；
+      “无思考”把首字延迟从 ~9 s 压到 1 s 以内，也不会再出现“只有思考、没有正文”</span></div>
+  <div class="row"><label>系统提示</label>
+    <input type="text" id="ai_system" placeholder="可选：人设 / 回答风格（留空也行，笔端会自动补一条“有工具就必须真的调用工具”）"></div>
+  <div class="row"><label>AI 试问</label>
+    <input type="text" id="ask_q" placeholder="例如：查一下南京今天的天气（走真实 MCP，不带语音历史、不写入历史、不播报）"
+      onkeydown="if(event.key==='Enter')askTest()">
+    <button class="btn ac" onclick="askTest()">试问</button>
+    <button class="btn test" onclick="clearHist()">清空全部对话（记忆+记录）</button>
+    <span class="res" id="r_ask"></span></div>
+  <div id="ask_out" style="margin:4px 0"></div>
+  <div class="row"><label>Codex Hub</label>
+    <input type="text" id="gateway_base" placeholder="wss://云 hub:8765（笔只连这一个地址）">
+    <button class="btn test" onclick="test('gateway','gateway_base')">测试</button>
+    <span class="res" id="r_gw"></span></div>
+  <div class="row"><label>Hub 令牌</label>
+    <input type="password" id="gateway_token" placeholder="hub.config 的 pen_token；内网 hub 可留空">
+    <span class="tips" id="gw_note"></span></div>
+  <div class="row"><label>Codex 机器</label>
+    <select id="gateway_agent" style="max-width:230px"></select>
+    <span class="tips">hub 下挂多台 codex agent 时选一台驱动；「自动」= hub 挑空闲的那台</span></div>
+  <div class="row"><label>DNS 覆盖</label>
+    <input type="text" id="dns_override" placeholder="host=IP，多个用 ; 分隔（默认不覆盖）">
+    <span class="tips">热点/代理把域名解析成 fake-ip（198.18.x.x）导致连不上时，把域名钉到真实 IP；SNI 与证书校验不变</span></div>
+  <div class="row"><label>Hub 机器</label>
+    <button class="btn test" onclick="loadFleet(true)">刷新机器列表</button>
+    <span class="res" id="r_fleet"></span>
+    <span class="tips">带对 agent_token 的机器会自己出现在「待批准」里，点「批准」即加入（不用改 hub 文件）</span></div>
+  <div id="gw_fleet" class="fleet"><span class="tips">正在读取 hub 机器列表…</span></div>
+  <div class="row"><label>Codex 指令</label>
+    <input type="text" id="cx_q" placeholder="例如：给 README 加一节「Hub 部署」，然后跑 gateway/hatest.py"
+      onkeydown="if(event.key==='Enter')cxSend()">
+    <button class="btn ac" onclick="cxSend()">发送到笔上执行</button>
+    <span class="res" id="r_cx"></span></div>
+  <div class="tips">指令会走笔的 Codex 页（语音也能触发同一入口）：hub 把它路由给选中的 agent，
+    流式过程显示在笔屏第 3 页，<b>完成后的回答会自动朗读</b>；进度看「实时监控」的 Codex agent 格子。</div>
+  <div class="row"><label>Codex 会话<br><small>机器上已有</small></label>
+    <button class="btn test" onclick="cxSessions()">读取该机器的历史会话</button>
+    <span class="res" id="r_cxsess"></span>
+    <span class="tips">读的是那台机器上 codex 自己的会话记录（<code>~/.codex/sessions</code>），只读文件、不执行东西；点标题展开对话</span></div>
+  <div id="cxsess_out" class="hist"></div>
+  <div class="row">
+    <button class="btn ac" onclick="save()">保存配置</button>
+    <span class="res" id="r_save"></span>
+  </div>
+  <div class="tips">AI 地址自动追加 <code>/chat/completions</code>（responses 协议追加 <code>/responses</code>）；Gateway 为 WS 根地址。所有端点都不预置，按需填写。</div>
+</div>
+
+<h2>语音服务（没有 GPU → 用 OpenAI 兼容模式，地址同 AI 填网关 /v1；完全不用就留空）</h2>
+<div class="card">
+  <div class="row"><label>ASR 服务</label>
+    <input type="text" id="asr_base" placeholder="留空 = 关闭语音输入（用上方「笔上对话」打字聊）">
+    <select id="asr_mode" style="max-width:180px">
+      <option value="ws">自建 WS 协议（2080ti）</option>
+      <option value="http">OpenAI 兼容 HTTP（whisper）</option>
+    </select>
+    <input type="text" id="asr_model" placeholder="whisper-1" style="max-width:130px">
+    <button class="btn test" onclick="test('asr','asr_base')">测试</button>
+    <span class="res" id="r_asr"></span></div>
+  <div class="row"><label>TTS 服务</label>
+    <input type="text" id="tts_base" placeholder="留空 = 关闭语音播报（回答只显示在笔屏）">
+    <select id="tts_mode" style="max-width:180px">
+      <option value="ws">自建 WS 协议（2080ti）</option>
+      <option value="http">OpenAI 兼容 HTTP（tts-1）</option>
+    </select>
+    <input type="text" id="tts_model" placeholder="tts-1" style="max-width:130px">
+    <button class="btn test" onclick="test('tts','tts_base')">测试</button>
+    <span class="res" id="r_tts"></span></div>
+  <div class="row"><label>音色</label>
+    <input type="text" id="tts_voice" placeholder="news-female">
+    <button class="btn test" onclick="pickVoices()">拉取音色</button>
+    <button class="btn test" onclick="trySpeak()">试听（笔上朗读）</button>
+    <select id="voice_pick" style="max-width:170px" onchange="if(this.value)$('tts_voice').value=this.value"></select>
+    <span class="res" id="r_voices"></span></div>
+  <div class="row"><label style="width:60px">语速</label>
+    <input type="number" id="tts_speed" step="0.1" min="0.5" max="2" style="max-width:80px"></div>
+  <div class="row"><label>自动播放回答</label>
+    <label style="width:auto"><input type="checkbox" id="auto_tts" checked> AI 回答自动 TTS 播报（仅当 TTS 已配置）</label></div>
+  <div class="tips">WS 模式追加 <code>/ws/asr</code>、<code>/ws/tts</code>；<b>OpenAI 兼容模式</b>地址填到版本路径（如 <code>https://网关/v1</code>，和 AI 同一个网关、
+    共用 <b>AI Key</b>），自动追加 <code>/audio/transcriptions</code>、<code>/audio/speech</code>，音色用标准名（alloy / onyx / nova…）。
+    HTTP 模式的 ASR 是<b>整段转写</b>：说完（静音/松手）后才出文字，没有实时字幕；TTS 仍是逐句流式。<br>
+    留空时长按 203（说话）/202（重播）会明确提示「未配置」，不会进入无响应状态；其余功能不受影响。</div>
+</div>
+
+<h2>网页访问</h2>
+<div class="card">
+  <div class="row"><label>访问密码</label>
+    <input type="password" id="web_pass" placeholder="留空 = 不鉴权（只在内网用）；非空 = HTTP Basic，用户名 veyra">
+    <span class="tips" id="auth_note"></span></div>
+  <div class="row"><label style="width:60px">端口</label>
+    <input type="number" id="web_port" value="8080" style="max-width:90px"></div>
+</div>
+
+<h2>语音增强 / 回声消除（仅在 ASR 已配置时生效）</h2>
+<div class="card">
+  <div class="row"><label>AEC 模式</label>
+    <select id="aec_mode" style="max-width:190px">
+      <option value="sw">软件 AEC（本机可用）</option>
+      <option value="both">软件 + 平台效果</option>
+      <option value="hw">仅平台效果</option>
+      <option value="off">关闭</option>
+    </select>
+    <label style="width:70px">采集源</label>
+    <select id="asr_source" style="max-width:150px">
+      <option value="mic">mic</option>
+      <option value="voice_comm">voice_comm</option>
+      <option value="voice_rec">voice_rec</option>
+      <option value="unproc">unproc</option>
+    </select>
+    <label style="width:80px">输入增益</label>
+    <select id="asr_agc" style="max-width:190px">
+      <option value="auto">自动 AGC（小声也收得清，默认）</option>
+      <option value="off">关闭</option>
+    </select></div>
+  <div class="row"><label>起始丢弃</label>
+    <input type="number" id="asr_preroll_ms" min="0" max="1000" step="10" style="max-width:90px">
+    <span class="tips">ms（停掉 TTS 后的 HAL 尾音）</span>
+    <button class="btn ac test" onclick="echoTest()">回声自检</button>
+    <button class="btn test" onclick="echoTest('voice_comm')">voice_comm 对照</button>
+    <span class="res" id="r_echo"></span></div>
+  <div class="row"><label>静音收尾</label>
+    <input type="number" id="asr_vad_ms" min="0" max="8000" step="100" style="max-width:90px">
+    <span class="tips">ms：检测到静音这么久就结束这段（<b>松手不会打断录音</b>）；0 = 关闭（松手即结束）。
+      另有硬上限：单段最长 30 s、全程静音 8 s 后自动收尾</span></div>
+  <div class="row"><label>通话模式</label>
+    <label style="width:auto"><input type="checkbox" id="call_mode"> 通话模式（免按键连续对话；默认关 = 一问一答）</label>
+    <input type="number" id="call_vad_ms" min="120" max="4000" step="50" style="max-width:80px">
+    <span class="tips">ms 静音 = 这句话说完</span>
+    <input type="number" id="call_barge_ms" min="0" max="4000" step="50" style="max-width:80px">
+    <span class="tips">ms 连续人声才允许语音打断；<b>0 = 关闭</b>（用短按 203 打断）</span></div>
+  <div class="row"><label>通话（远程）</label>
+    <button class="btn ac" onclick="callSet('1')">接听</button>
+    <button class="btn" onclick="callSet('0')">挂断</button>
+    <button class="btn test" onclick="callSet('interrupt')">打断播报</button>
+    <span class="res" id="r_call"></span></div>
+  <div class="tips"><b>一问一答（当前默认）</b>：长按 203 开始录 → 说话（说完安静 <code>asr_vad_ms</code> ms 自动收尾发送；
+    想立刻发送就再长按一次 202）→ 转写交给 AI（非流式，整段回答）→ TTS 逐句读出。<b>打断</b>：播报中长按 202 = 停下；
+    长按 203 = 直接开始下一问（连同还在生成的部分一起取消）。<br>
+    <b>通话模式（勾选后，像打电话）</b>：麦克风常驻，静音 <code>call_vad_ms</code> 就把这句送去 AI；
+    通话中<b>短按 203 = 让它闭嘴</b>，<b>长按 203 = 挂断</b>。网关不流式时这模式体验一般，建议只在自建 WS 语音服务下开。<br>
+    关于“直接开口打断”：实测这支笔的麦克风听见自己喇叭的电平（1000-4300，软件 AEC 之后）和人对它说话差不多响，
+    任何能让人插话的门限也会让它自己掐断自己、再回答自己听见的词，所以 <code>call_barge_ms</code> 默认 0（关闭语音打断）。
+    想在安静环境里试：把它设成 600 左右，同时盯 <code>/api/metrics</code> 里的 <code>call_level/call_floor/call_threshold</code> 调。</div>
+  <div class="tips">这台固件没有可用的平台 AEC（<code>audio_effects.conf</code> 里 <code>pre_processing</code> 库被注释、Rockchip 3A 库与 <code>RK_VoicePara.bin</code> 缺失、也没有回环 PCM），所以默认软件 AEC：以我们自己播放的 TTS PCM 为参考、用 <code>getPlaybackHeadPosition()</code> 对齐、NLMS 自适应抵消，只在“边播边听”时才算。自检会自己播一段已知激励同时录音，直接给出抵消 dB 与延迟。</div>
+</div>
+
+<h2>MCP 工具（让 AI 能调用外部工具）</h2>
+<div class="card">
+  <div class="row">
+    <label style="width:auto"><input type="checkbox" id="mcp_enabled"> 启用 MCP</label>
+    <label style="width:110px">最多调用次数</label>
+    <input type="number" id="mcp_max_calls" min="0" max="20" style="max-width:70px">
+    <button class="btn test" onclick="test('mcp')">测试</button>
+    <span class="res" id="r_mcp"></span></div>
+  <div id="mcpservers"></div>
+  <div class="row"><button class="btn" onclick="addMcp()">+ 添加 MCP 服务</button></div>
+  <div class="tips">传输为 MCP <code>Streamable HTTP</code>（一条 JSON-RPC 一次 POST，响应可为 JSON 或 SSE），<code>initialize</code> → <code>tools/list</code> → <code>tools/call</code>。保存后每次 AI 请求自动带上这些工具，模型发起调用时由笔端执行并把结果回灌。headers 支持 JSON 或 <code>K:v;K:v</code>。<br>每个服务的「<b>工具列表</b>」列出全部工具名+描述：取消勾选可只禁用<b>某一个工具</b>（保存后模型就看不到它）；「用」勾选框开关整个服务。目录笔上缓存 10 分钟，保存配置即刷新。<br>MCP 端点一般是 <b>Bearer 认证</b>：令牌填进“Bearer token”框，笔上每个请求（含 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code> 以及失效会话的重握手）都会带 <code>Authorization: Bearer …</code>；headers 里显式写了 <code>Authorization</code> 则以其为准。令牌是密钥：未鉴权的 <code>/api/config</code> 只回 <code>********</code>，原样保存不会改它，清空才是删除。</div>
+</div>
+
+<h2>远程访问（PassNAT frp 隧道）</h2>
+<div class="card">
+  <div class="row">
+    <span class="res" id="r_frpc"></span>
+    <button class="btn test" onclick="loadFrpc(true)">重新读取</button>
+    <span class="kv" id="frpc_state"></span>
+  </div>
+  <div class="row"><textarea id="frpc_text" spellcheck="false" placeholder="等 root 侧导出当前配置…"></textarea></div>
+  <div class="row">
+    <button class="btn ac" onclick="saveFrpc()">保存并应用</button>
+    <span class="tips" id="frpc_err"></span>
+  </div>
+  <div class="tips">改的是笔上的 <code>/data/local/tmp/veyra/frpc.toml</code>（PassNAT 生成，一般只动 <code>[[proxies]]</code>）。
+    点“保存并应用”只是把候选配置交给 root 侧（<code>files/frp/frpc.pending.toml</code>）：root 用
+    <code>frpc verify</code> 校验通过才替换 <code>frpc.toml</code> 并重启隧道（≤10 s，旧配置留 <code>frpc.toml.bak</code>，
+    frpc 一起就回滚）。删掉 <code>localPort = 5555</code>（adb）会被拒绝——那会连远程 adb 一起断；
+    实在要删就在配置里加一行 <code># veyra-allow-no-adb</code>。
+    公网 <code>IP:端口</code> 由 PassNAT 分配，只能看它的面板；隧道本身 frp 0.7x 默认走 TLS。
+    <b>8080 一映射到公网，就把上面的“访问密码”设上</b>（用户名 <code>veyra</code>）。</div>
+</div>
+
+<h2>对话记录（笔上所有对话：语音 / 网页 / Codex）</h2>
+<div class="card">
+  <div class="row"><button class="btn ac" onclick="loadHist(true)">刷新</button>
+    <button class="btn test" onclick="clearHist()">清空全部对话（记忆+记录）</button>
+    <span class="res" id="r_hist"></span>
+    <span class="tips">笔屏顶部下滑也能看到同一份记录；这里保留最近 100 轮，AI 的上下文仍是最近 20 轮</span></div>
+  <div id="hist_out" class="hist"><span class="tips">加载中…</span></div>
+</div>
+
+<h2>实时状态</h2>
+<div class="card">
+  <div class="row" style="margin-bottom:10px">
+    <span><span class="dot idle" id="d_asr"></span>ASR</span>
+    <span><span class="dot idle" id="d_tts"></span>TTS</span>
+    <span><span class="dot idle" id="d_ai"></span>AI</span>
+    <span><span class="dot idle" id="d_gw"></span>Gateway</span>
+    <span><span class="dot idle" id="d_mcp"></span>MCP</span>
+    <span><span class="dot idle" id="d_aec"></span>AEC</span>
+    <span style="margin-left:auto" id="svc_time" class="tips"></span>
+  </div>
+  <div class="grid" id="mon"></div>
+  <div class="tips" style="margin-top:8px" id="lat"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',gateway_base:'',gateway_token:'',gateway_agent:'',dns_override:'',tts_voice:'',tts_speed:'',auto_tts:'',web_port:'',web_pass:'',
+  ai_api:'',ai_stream:'',ai_reasoning:'',ai_system:'',aec_mode:'',asr_source:'',asr_agc:'',asr_preroll_ms:'',asr_vad_ms:'',
+  asr_mode:'',tts_mode:'',asr_model:'',tts_model:'',
+  call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:''};
+let MCPS=[];
+// what the server sends instead of a secret when the request had no user+password
+const REDACTED='********';
+function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+async function api(path,method,body){
+  const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){$('auth_note').textContent='已开启密码保护：浏览器会弹登录框（用户 veyra）';throw new Error('401 未鉴权')}
+  try{return await r.json()}catch(e){throw new Error('HTTP '+r.status+' 非 JSON 响应')}
+}
+async function load(){
+  const c=await api('/api/config','GET');
+  for(const k in FIELDS){
+    const v=c[k];
+    if(k==='auto_tts')$('auto_tts').checked=!!v;
+    else if(k==='call_mode')$('call_mode').checked=!!v;
+    else if(k==='call_vad_ms'||k==='call_barge_ms')$(k).value=v;
+    else if(k==='tts_speed')$('tts_speed').value=v;
+    else if(k==='web_port'||k==='asr_preroll_ms'||k==='asr_vad_ms'||k==='mcp_max_calls')$(k).value=v;
+    else if(k==='mcp_enabled')$('mcp_enabled').checked=!!v;
+    else if(k==='ai_stream')$(k).value=v?'1':'0';
+    else if(k==='ai_api'||k==='ai_reasoning'||k==='aec_mode'||k==='asr_source'
+      ||k==='asr_agc'
+      ||k==='asr_mode'||k==='tts_mode')$(k).value=v;
+    else $(k).value=v||'';
+  }
+  // secrets only come back in plain text for an authenticated request; the
+  // REDACTED placeholder is echoed on save and the server keeps the old value
+  if(c.ai_key_masked){$('ai_key').value=REDACTED;$('key_note').textContent='已保存的 Key 不显示明文（需用户名+密码）：输入新值即覆盖，清空则删除'}
+  else $('key_note').textContent='';
+  if(c.web_pass_masked)$('auth_note').textContent='密码已设置，不显示明文：输入新密码即覆盖，清空 = 关闭鉴权';
+  if(c.gateway_token_masked){$('gateway_token').value=REDACTED;
+    $('gw_note').textContent='Hub 令牌已保存，不显示明文：输入新值即覆盖，清空 = 不带令牌';}
+  else $('gw_note').textContent='';
+  fillAgents(null, null, c.gateway_agent||'');
+  $('web_pass').dataset.prev=c.web_pass_set?'1':'';
+  if(c.tts_voice) $('tts_voice').dataset.ok=1;
+  MCPS=Array.isArray(c.mcp_servers)?c.mcp_servers:[];
+  renderMcps();
+}
+function esc(x){return String(x).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}
+function escH(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+// ---------- markdown -> HTML (AI answers); SVG is rendered, not escaped ----------
+function svgSafe(x){
+  return String(x)
+    .replace(/<\s*(script|foreignObject)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'')
+    .replace(/<\s*(script|foreignObject)\b[^>]*\/>/gi,'')
+    .replace(/\son[a-z]+\s*=\s*"[^"]*"/gi,'')
+    .replace(/\son[a-z]+\s*=\s*'[^']*'/gi,'')
+    .replace(/\son[a-z]+\s*=\s*[^\s>]+/gi,'')
+    .replace(/(xlink:href|href)\s*=\s*(["'])\s*javascript:[^"']*\2/gi,'$1="#"')
+    .replace(/(<svg\b[^>]*?)>/i,'$1 style="max-width:100%;height:auto">');
+}
+const RULE_ROW=/^\|?\s*:?-{1,}:?\s*(\|\s*:?[-: ]*\|?\s*)*\|?$/;
+function mdHtml(src){
+  const blocks=[],keep=h=>{blocks.push(h);return '\u0000'+(blocks.length-1)+'\u0000'};
+  src=String(src||'').replace(/\r\n/g,'\n');
+  // fenced blocks first: their body must never be markdown-parsed
+  src=src.replace(/```([\w+-]*)\n([\s\S]*?)```/g,(m,lang,body)=>{
+    lang=(lang||'').toLowerCase();
+    if(lang==='svg'||/^\s*<svg/i.test(body)) return keep('<div class="svgbox">'+svgSafe(body)+'</div>');
+    return keep('<pre><code>'+escH(body.replace(/\n+$/,''))+'</code></pre>');
+  });
+  src=src.replace(/<svg[\s\S]*?<\/svg>/gi,m=>keep('<div class="svgbox">'+svgSafe(m)+'</div>'));
+  src=src.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g,(m,alt,url)=>
+    keep(/^(https?:|data:image\/)/i.test(url)
+      ?'<img alt="'+escH(alt)+'" src="'+escH(url)+'">'
+      :'<span class="tips">［图片 '+escH(alt||url)+'］</span>'));
+  const inline=t=>t
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>')
+    .replace(/__([^_]+)__/g,'<b>$1</b>')
+    .replace(/\*([^\s*][^*]*?)\*/g,'<i>$1</i>')
+    .replace(/~~([^~]+)~~/g,'<s>$1</s>')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,txt,url)=>
+      /^(https?:|mailto:)/i.test(url)?'<a href="'+url+'" target="_blank" rel="noopener">'+txt+'</a>':txt);
+  const lines=escH(src).split('\n'),out=[];
+  let i=0,list=null;
+  const closeList=()=>{if(list){out.push('</'+list+'>');list=null}};
+  while(i<lines.length){
+    const t=lines[i].trim();
+    if(/^\u0000\d+\u0000$/.test(t)){closeList();out.push(t);i++;continue}
+    if(!t){closeList();i++;continue}
+    if(/^(-{3,}|\*{3,}|_{3,})$/.test(t)){closeList();out.push('<hr>');i++;continue}
+    let m=t.match(/^(#{1,6})\s+(.*)$/);
+    if(m){closeList();const lv=Math.min(m[1].length+2,6);out.push('<h'+lv+'>'+inline(m[2])+'</h'+lv+'>');i++;continue}
+    if(t.indexOf('|')>=0){
+      const rows=[];
+      while(i<lines.length){
+        const r=lines[i].trim();
+        if(r.indexOf('|')<0)break;
+        if(RULE_ROW.test(r)){i++;continue}
+        rows.push(r.replace(/^\||\|$/g,'').split('|').map(c=>c.trim()));
+        i++;
+      }
+      if(rows.length){
+        closeList();
+        const head=rows.length>1;
+        out.push('<table>'+rows.map((r,k)=>'<tr>'+r.map(c=>{
+          const tag=(head&&k===0)?'th':'td';return '<'+tag+'>'+inline(c)+'</'+tag+'>'}).join('')+'</tr>').join('')+'</table>');
+      }
+      continue;
+    }
+    m=t.match(/^([-*+])\s+(.*)$/);
+    if(m){if(list!=='ul'){closeList();list='ul';out.push('<ul>')}out.push('<li>'+inline(m[2])+'</li>');i++;continue}
+    m=t.match(/^\d+[.)]\s+(.*)$/);
+    if(m){if(list!=='ol'){closeList();list='ol';out.push('<ol>')}out.push('<li>'+inline(m[1])+'</li>');i++;continue}
+    if(t.startsWith('&gt;')){closeList();out.push('<blockquote>'+inline(t.replace(/^&gt;\s?/,''))+'</blockquote>');i++;continue}
+    closeList();out.push('<p>'+inline(t)+'</p>');i++;
+  }
+  closeList();
+  return out.join('').replace(/\u0000(\d+)\u0000/g,(m,k)=>blocks[+k]);
+}
+// ---------- read an answer aloud on the pen (TTS path check) ----------
+let LAST_ANSWER='';
+async function speakNow(txt,el){
+  let r;
+  try{r=await api('/api/speak','POST',{text:txt||''})}catch(e){if(el)el.textContent='✗ '+e.message;else toast('✗ '+e.message);return}
+  const msg=(r.ok?'✓ ':'✗ ')+(r.detail||'');
+  if(el){el.className='res '+(r.ok?'ok':'bad');el.textContent=msg}else toast(msg);
+}
+async function trySpeak(){
+  const el=$('r_tts');el.className='res';el.textContent='试听中（笔上会出声）…';
+  await save(true);
+  speakNow('TTS 试听：今天南京多云，气温 18 度。',el);
+}
+function renderMcps(){
+  const box=$('mcpservers');
+  if(!MCPS.length){box.innerHTML='<div class="tips" style="margin:6px 0">（还没配置 MCP 服务）</div>';return}
+  box.innerHTML=MCPS.map((m,i)=>
+    '<div class="row"><label>服务 '+(i+1)+'</label>'+
+    '<input type="text" style="max-width:110px" value="'+esc(m.name||'')+'" placeholder="名字" oninput="MCPS['+i+'].name=this.value">'+
+    '<input type="text" value="'+esc(m.url||'')+'" placeholder="http://主机:端口/mcp" oninput="MCPS['+i+'].url=this.value">'+
+    '<input type="password" style="max-width:140px" value="'+esc(m.token||'')+'" placeholder="Bearer token" oninput="MCPS['+i+'].token=this.value">'+
+    (m.token===REDACTED?'<span class="tips">已保存·不显示明文</span>':'')+
+    '<input type="text" style="max-width:150px" value="'+esc(m.headers||'')+'" placeholder="headers(可空)" oninput="MCPS['+i+'].headers=this.value">'+
+    '<label style="width:auto"><input type="checkbox" '+(m.enabled!==false?'checked':'')+' onchange="MCPS['+i+'].enabled=this.checked"> 用</label>'+
+    '<button class="btn test" onclick="probeMcp('+i+')">单独测</button>'+
+    '<span class="res" id="rm'+i+'"></span>'+
+    '<button class="btn test" onclick="delMcp('+i+')">删除</button>'+
+    '<button class="btn test" id="tb'+i+'" onclick="toolList('+i+')">工具列表</button></div>'+
+    '<div id="mt'+i+'"></div>').join('');
+  for(let i=0;i<MCPS.length;i++) if(TOOLBOX[i]) renderTools(i);
+}
+function addMcp(){MCPS.push({name:'mcp'+(MCPS.length+1),url:'',token:'',headers:'',enabled:true});renderMcps()}
+function delMcp(i){MCPS.splice(i,1);renderMcps()}
+async function probeMcp(i){
+  const el=$('rm'+i);el.textContent='测试中…';el.className='res';
+  await save(true);
+  const r=await api('/api/test/mcp','POST',{});
+  const one=(r.servers||[])[i];
+  if(one&&one.ok){el.className='res ok';el.textContent='✓ '+one.tools+' 个工具 · '+one.ms+'ms'}
+  else{el.className='res bad';el.textContent='✗ '+((one&&one.detail)||'失败')}
+}
+// ---------- per-server tool directory with per-tool on/off ----------
+let TOOLSDIR=[],TOOLBOX=[],GROUPOPEN=[];
+async function toolList(i){
+  const box=$('mt'+i),btn=$('tb'+i);if(!box)return;
+  if(TOOLBOX[i]){TOOLBOX[i]=false;box.innerHTML='';btn.textContent='工具列表';return}
+  btn.textContent='拉取中…';
+  await save(true);
+  let r;try{r=await api('/api/mcp_tools','POST',{})}catch(e){r={ok:false,detail:e.message}}
+  btn.textContent='工具列表';
+  if(!r.ok){box.innerHTML='<div class="tips">✗ '+(r.detail||'失败')+'</div>';TOOLBOX[i]=true;return}
+  TOOLSDIR=r.servers||[];
+  TOOLBOX[i]=true;renderTools(i);
+}
+function toolOff(i){const d=MCPS[i]&&MCPS[i].disabled;return Array.isArray(d)?d:[]}
+/** mcphub-style names are "<group>-<tool>"; group on the first dash segment */
+function groupOf(n){const k=n.indexOf('-');return k>0?n.slice(0,k):'（未分组）'}
+function renderTools(i){
+  const box=$('mt'+i);if(!box||!TOOLBOX[i]||!MCPS[i])return;
+  const srv=TOOLSDIR[i]||{};
+  if(srv.error){box.innerHTML='<div class="tips">✗ 拉取失败: '+escH(srv.error)+'</div>';return}
+  const tools=srv.tools||[];
+  if(!tools.length){box.innerHTML='<div class="tips">（这个服务没有返回工具）</div>';return}
+  const off=toolOff(i);
+  const groups={};
+  tools.forEach(t=>{const g=groupOf(t.name);(groups[g]=groups[g]||[]).push(t)});
+  if(!GROUPOPEN[i])GROUPOPEN[i]={};
+  const keys=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length||a.localeCompare(b));
+  let h='<div class="row" style="margin:2px 0 6px"><span class="tips">'
+    +(srv.name||'')+'：已启用 <b>'+(tools.length-off.length)+'</b> / '+tools.length+' 个工具'
+    +(off.length?'（禁用 '+off.length+'）':'')+'</span>'
+    +'<button class="btn test" onclick="selTools('+i+',1)">全启用</button>'
+    +'<button class="btn test" onclick="selTools('+i+',0)">全禁用</button></div>';
+  keys.forEach(g=>{
+    const list=groups[g],open=GROUPOPEN[i][g]!==false;
+    const on=list.filter(t=>off.indexOf(t.name)<0).length;
+    h+='<div class="tgrp"><div class="h" data-g="'+esc(g)+'" onclick="tgOpen('+i+',this.dataset.g)">'
+      +'<input type="checkbox" '+(on===list.length?'checked':'')+' data-g="'+esc(g)+'" data-all="'+(on===list.length?1:on===0?0:2)
+      +'" onclick="event.stopPropagation();togGroup('+i+',this.dataset.g,this.checked)">'
+      +'<span class="caret">'+(open?'▾':'▸')+'</span><span>'+escH(g)+'</span>'
+      +'<span class="cnt">'+on+'/'+list.length+'</span></div>';
+    if(open){
+      h+='<table class="tools"><col style="width:36px"><col style="width:34%">'
+        +list.map(t=>{const d=off.indexOf(t.name)>=0;const short=t.name.length>g.length+1?t.name.slice(g.length+1):t.name;
+          return '<tr><td><input type="checkbox" '+(d?'':'checked')+' data-n="'+esc(t.name)+'" onchange="togTool('+i+',this.dataset.n,this.checked)"></td>'
+            +'<td class="kv" style="color:var(--tx)" title="'+escH(t.name)+'">'+escH(short)+'</td>'
+            +'<td class="tcell" title="'+escH(t.description||'')+'">'+escH(t.description||'（无描述）')+'</td></tr>';}).join('')
+        +'</table>';
+    }
+    h+='</div>';
+  });
+  box.innerHTML='<div class="twrap">'+h+'</div>';
+  box.querySelectorAll('.tgrp .h input[data-g]').forEach(el=>{if(el.dataset.all==='2')el.indeterminate=true});
+}
+function tgOpen(i,g){GROUPOPEN[i][g]=GROUPOPEN[i][g]===false;renderTools(i)}
+function togGroup(i,g,on){
+  const m=MCPS[i];m.disabled=m.disabled||[];
+  (((TOOLSDIR[i]||{}).tools)||[]).forEach(t=>{
+    if(groupOf(t.name)!==g)return;
+    const k=m.disabled.indexOf(t.name);
+    if(on){if(k>=0)m.disabled.splice(k,1)}else if(k<0)m.disabled.push(t.name);
+  });
+  renderTools(i);
+  const el=$('rm'+i);if(el){el.className='res';el.textContent='已改，记得「保存配置」生效'}
+}
+function togTool(i,name,on){
+  const m=MCPS[i];m.disabled=m.disabled||[];const k=m.disabled.indexOf(name);
+  if(on){if(k>=0)m.disabled.splice(k,1)}else if(k<0)m.disabled.push(name);
+  renderTools(i);
+  const el=$('rm'+i);if(el){el.className='res';el.textContent='已改，记得「保存配置」生效'}
+}
+function selTools(i,all){
+  const m=MCPS[i];m.disabled=all?[]:(((TOOLSDIR[i]||{}).tools)||[]).map(t=>t.name);
+  renderTools(i);
+  const el=$('rm'+i);if(el){el.className='res';el.textContent='已改，记得「保存配置」生效'}
+}
+async function askTest(){
+  const q=$('ask_q').value.trim();
+  const el=$('r_ask'),out=$('ask_out');
+  if(!q){el.className='res bad';el.textContent='先输入一个问题';return}
+  el.className='res';el.textContent='请求中（含 MCP 工具往返，可能要十几秒）…';
+  out.innerHTML='';
+  await save(true);
+  let r;
+  try{r=await api('/api/ask','POST',{text:q})}catch(e){el.className='res bad';el.textContent='✗ '+e.message;return}
+  const tools=r.tools||[];
+  el.className='res '+(r.ok?'ok':'bad');
+  el.textContent=(r.ok?'✓ ':'✗ ')+r.ms+'ms · '+(r.detail||'')+
+    (r.text&&r.text.length?' · '+r.text.length+' 字':'');
+  LAST_ANSWER=r.text||'';
+  out.innerHTML='<div class="card" style="margin:6px 0;width:100%">'+
+    '<div class="row" style="margin-bottom:6px"><b>工具调用</b> '+
+    (tools.length?tools.map(t=>'<code class="kv">'+esc(t)+'</code>').join(' '):'<span class="tips">无（模型没调用工具，或该问题不需要工具）</span>')+
+    '<button class="btn test" onclick="speakNow(LAST_ANSWER)">朗读（笔上）</button></div>'+
+    '<div class="md">'+mdHtml(LAST_ANSWER)+'</div></div>';
+}
+async function clearHist(){
+  const el=$('r_ask');el.className='res';el.textContent='清空中…';
+  const r=await api('/api/history_clear','POST',{});
+  el.className='res '+(r.ok?'ok':'bad');
+  el.textContent=(r.ok?'✓ 已清空 ':'✗ ')+(r.detail||'');
+  if(r.ok){loadHist(false);refresh(true)}
+}
+async function pickModels(){
+  const el=$('r_models');el.className='res';el.textContent='拉取中…';
+  const r=await api('/api/models','POST',{base:$('ai_base').value,key:$('ai_key').value});
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
+  const ms=r.models||[];
+  $('model_pick').innerHTML='<option value="">选择模型 ('+ms.length+')</option>'+ms.map(m=>'<option>'+esc(m)+'</option>').join('');
+  if(!$('ai_model').value&&ms.length)$('ai_model').value=ms[0];
+  el.className='res ok';el.textContent='✓ '+ms.length+' 个 · '+r.ms+'ms';
+}
+async function pickVoices(){
+  const el=$('r_voices');el.className='res';el.textContent='拉取中…';
+  const r=await api('/api/voices','POST',{base:$('tts_base').value});
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
+  const vs=r.voices||[];
+  $('voice_pick').innerHTML='<option value="">选择音色 ('+vs.length+')</option>'+vs.map(v=>'<option>'+esc(v)+'</option>').join('');
+  if(!($('tts_voice').value||'')){if(r.default_voice)$('tts_voice').value=r.default_voice;else if(vs.length)$('tts_voice').value=vs[0]}
+  el.className='res ok';el.textContent='✓ '+vs.length+' 个 · '+r.ms+'ms';
+}
+async function callSet(on){
+  const r=await api('/api/call','POST',{on:on});
+  const el=$('r_call');
+  if(el){el.textContent=(r.detail||r.ok||'');el.className='res '+(on==='interrupt'||r.ok?'ok':'bad');}
+  if(on!=='interrupt')setTimeout(load,300);
+}
+async function echoTest(src){
+  const el=$('r_echo');el.className='res';el.textContent='自检中（播放+录音 3s）…';
+  const r=await api('/api/echo_test','POST',{seconds:3,source:src||$('asr_source').value});
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
+  const a=r.aec||{};
+  el.className='res '+((r.cancel_db||0)>=3?'ok':'bad');
+  el.textContent='抵消 '+(r.cancel_db||0)+' dB · 延迟 '+(a.delay_ms!=null?a.delay_ms:'?')+'ms · rms '+r.rms_raw+' → '+r.rms_cancelled+
+    ' · 平台AEC '+(r.hw_aec_available?'有':'无')+(r.hw_aec_attached?'(已挂)':'');
+}
+// ---------- chat straight to the pen (works with no ASR/TTS at all) ----------
+function bubble(cls,html){
+  const box=$('chatlog'),d=document.createElement('div');
+  d.className='chatb '+cls;d.innerHTML=html;box.appendChild(d);box.scrollTop=box.scrollHeight;
+}
+async function sendChat(){
+  const q=$('chat_q').value.trim(),el=$('r_chat');
+  if(!q){el.className='res bad';el.textContent='先输入内容';return}
+  bubble('me',escH(q));$('chat_q').value='';
+  el.className='res';el.textContent='AI 生成中（非流式要等整段）…';
+  let r;
+  try{r=await api('/api/chat','POST',{text:q})}
+  catch(e){el.className='res bad';el.textContent='✗ '+e.message;return}
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
+  el.className='res ok';el.textContent='✓ 已回答（笔屏同步）';
+  LAST_ANSWER=r.answer||'';
+  bubble('ai','<div class="md">'+mdHtml(LAST_ANSWER)+'</div>'
+    +'<div class="row" style="margin:6px 0 0"><button class="btn test" onclick="speakNow(LAST_ANSWER)">朗读（笔上）</button></div>');
+}
+// codex keeps its own conversation history on the machine it runs on: the hub asks
+// the routed agent to read those rollout files and ships the list back here.
+async function cxSessions(){
+  const el=$('r_cxsess');el.className='res';el.textContent='读取中…（读那台机器的会话目录）';
+  const r=await api('/api/codex/sessions','POST',{});
+  const list=Array.isArray(r.sessions)?r.sessions:[];
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.error||'失败');
+    $('cxsess_out').innerHTML='';return}
+  el.className='res ok';el.textContent='✓ '+list.length+' 个会话';
+  $('cxsess_out').innerHTML=list.map(x=>{
+    const d=x.updated?new Date(x.updated*1000).toLocaleString():'';
+    return '<div class="e"><span class="who">'+escH(d)+' · '+(x.turns||0)+' 轮 · '
+      +(x.calls||0)+' 次工具 · '+escH(x.cwd||'')+(x.archived?' · 已归档':'')+'</span>'
+      +'<div><a href="#" data-k="'+escH(x.key||x.id)+'" '
+      +'onclick="cxSession(this.dataset.k);return false">'+escH(x.title||'(无标题)')+'</a> '
+      +'<a class="dim" href="#" data-a="archive" data-k="'+escH(x.key||x.id)+'" '
+      +'onclick="cxOp(this.dataset.a,this.dataset.k);return false">归档</a> '
+      +'<a class="bad" href="#" data-a="delete" data-k="'+escH(x.key||x.id)+'" '
+      +'onclick="cxOp(this.dataset.a,this.dataset.k);return false">删除</a></div>'
+      +'<pre id="cx_s_'+escH(x.key||x.id)+'" style="display:none"></pre></div>';
+  }).join('')||'<span class="tips">这台机器上还没有 codex 会话记录</span>';
+}
+async function cxOp(action,key){
+  if(action==='delete'&&!confirm('在那台机器上删除这个 codex 会话文件？不可恢复。'))return;
+  const r=await api('/api/codex/'+action,'POST',{key:key});
+  toast(r.ok?(action==='archive'?'已归档':'已删除')
+             :('失败：'+(r.error||'机器没响应')));
+  if(r.ok)cxSessions();
+}
+async function cxSession(key){
+  const box=document.getElementById('cx_s_'+key);if(!box)return;
+  if(box.style.display!=='none'){box.style.display='none';return}   // click again closes it
+  box.textContent='打开中…';box.style.display='block';
+  const r=await api('/api/codex/session','POST',{key:key});
+  if(!r.ok){box.textContent='打开失败：'+(r.error||'');return}
+  const ms=Array.isArray((r.session||{}).messages)?r.session.messages:[];
+  box.innerHTML=ms.map(m=>'<b>'+escH(m.role==='user'?'用户':(m.role==='tool'?'工具':'codex'))
+    +'</b> '+escH(m.text||'')).join('<br><br>')
+    +((r.session||{}).truncated?'<br><i>（这个会话更长，只显示了最近若干条）</i>':'')
+    ||'(没有可读的消息)';
+}
+async function cxSend(){
+  const q=$('cx_q').value.trim(); const el=$('r_cx');
+  if(!q){el.className='res bad';el.textContent='先写一句指令';return}
+  el.className='res';el.textContent='发送中…';
+  const r=await api('/api/codex','POST',{text:q});
+  el.className=r.ok?'res ok':'res bad';
+  el.textContent=(r.ok?'✓ ':'✗ ')+(r.detail||'');
+  if(r.ok){$('cx_q').value='';toast('已送到笔的 Codex 页');setTimeout(()=>refresh(true),1200)}
+}
+async function save(quiet){
+  const body={
+    asr_base:$('asr_base').value, tts_base:$('tts_base').value,
+    ai_base:$('ai_base').value, ai_model:$('ai_model').value, ai_key:$('ai_key').value,
+    gateway_base:$('gateway_base').value, gateway_token:$('gateway_token').value,
+    gateway_agent:$('gateway_agent').value, dns_override:$('dns_override').value,
+    tts_voice:$('tts_voice').value,
+    tts_speed:$('tts_speed').value, auto_tts:$('auto_tts').checked?'1':'0',
+    web_port:$('web_port').value, web_pass:$('web_pass').value,
+    ai_api:$('ai_api').value, ai_reasoning:$('ai_reasoning').value, ai_system:$('ai_system').value,
+    ai_stream:$('ai_stream').value,
+    asr_mode:$('asr_mode').value, tts_mode:$('tts_mode').value,
+    asr_model:$('asr_model').value, tts_model:$('tts_model').value,
+    aec_mode:$('aec_mode').value, asr_source:$('asr_source').value,
+    asr_agc:$('asr_agc').value,
+    asr_preroll_ms:$('asr_preroll_ms').value, mcp_enabled:$('mcp_enabled').checked?'1':'0',
+    mcp_max_calls:$('mcp_max_calls').value, asr_vad_ms:$('asr_vad_ms').value,
+    call_mode:$('call_mode').checked?'1':'0',
+    call_vad_ms:$('call_vad_ms').value, call_barge_ms:$('call_barge_ms').value,
+    mcp_servers:JSON.stringify(MCPS)
+  };
+  const hadPass=!!($('web_pass').dataset.prev);
+  const r=await api('/api/config','POST',body);
+  if(quiet)return r;
+  $('web_pass').dataset.prev=body.web_pass?'1':'';
+  toast('已保存 ✓');
+  if(body.web_pass&&!hadPass) toast('已开启密码保护：下次请求会要求登录（用户 veyra）');
+  if(!body.web_pass&&hadPass) toast('已关闭密码保护');
+  if(parseInt(r.web_port)!==parseInt(body.web_port)) toast('端口已更新，需在新地址访问');
+}
+// Hub fleet: <select> holds "自动" + every agent the hub has ever seen; the row
+// below the config card lists who is online / busy right now.
+function fillAgents(agents, routed, saved){
+  const sel=$('gateway_agent'); if(!sel)return;
+  const list=Array.isArray(agents)?agents:[];
+  const cur=saved!==undefined?saved:(sel.value||'');
+  let names=[];
+  if(list.length){
+    names=list.map(a=>a.name);
+    const row=$('gw_fleet');
+    if(row)row.innerHTML='<span class="tips">agent：<b>'+list.map(a=>escH(a.name)
+      +(a.online?(a.busy?'（忙）':'（在线）'):'（离线）')
+      +(a.codex?' <code>'+escH(String(a.codex).split('/').pop())+'</code>':'')
+      +(routed&&a.name===routed?' ← 当前驱动':'')+'</b>').join(' · ')+'</span>';
+  } else if(!names.length && cur) names=[cur];
+  if(!names.length && !cur){sel.innerHTML='<option value="">自动（hub 选）</option>';return}
+  sel.innerHTML='<option value="">自动（hub 选）</option>'
+    +names.map(n=>'<option value="'+escH(n)+'"'+(n===cur?' selected':'')+'>'+escH(n)+'</option>').join('');
+}
+// The hub pushes its fleet to the pen every 10 s; the pen caches it, so this read
+// is local. Approving a machine is a hub call (the hub keeps the agent list).
+let fleetSeen=0;
+async function loadFleet(manual){
+  const el=$('r_fleet');
+  if(manual&&el){el.className='res';el.textContent='读取中…'}
+  const r=await api('/api/hub/agents','GET');
+  const ag=Array.isArray(r.agents)?r.agents:[];
+  const pd=Array.isArray(r.pending)?r.pending:[];
+  if(!r.ok&&!ag.length&&!pd.length){
+    const row=$('gw_fleet');
+    if(row)row.innerHTML='<span class="tips">hub 机器列表读不到：'+escH(r.error||'未连接')
+      +'（先在上面填 Codex Hub / 令牌，或点「测试」）</span>';
+    if(el){el.className='res bad';el.textContent='✗ '+(r.error||'未连接')}
+    return;
+  }
+  let h='<table><thead><tr><th>驱动</th><th>机器</th><th>状态</th><th>workdir</th>'
+    +'<th>codex</th><th>负载/盘</th><th>操作</th></tr></thead><tbody>';
+  for(const a of ag){
+    const on=!!a.online, cur=(r.agent===a.name);
+    h+='<tr><td><input type="radio" name="agpick" '+(cur?'checked ':'')
+      +(on?'':'disabled ')+'value="'+escH(a.name)+'" onchange="pickAgent(this.value)"></td>'
+      +'<td><b>'+escH(a.name)+'</b>'+(cur?' ←当前':'')+'</td>'
+      +'<td>'+(on?(a.busy?'<span class="pend">忙</span>':'在线'):'离线')
+      +(a.seen_s!=null&&a.seen_s>0?('（'+a.seen_s+'s 前）'):'')+'</td>'
+      +'<td><code>'+escH(a.workdir||'-')+'</code></td>'
+      +'<td><code>'+escH(String(a.codex||'-'))+'</code></td>'
+      +'<td>'+(a.load1!=null?a.load1:'-')+' / '+(a.disk_free_gb!=null?a.disk_free_gb+'G':'-')+'</td>'
+      +'<td>'+(on?'<a href="#" onclick="unpinAgent(\'+a.id+\');return false">移出名单</a>'
+              :('<a href="#" onclick="pinAgent(\'+a.id+\');return false">重新批准</a> \u00b7 '
+                +'<a href="#" onclick="forgetAgent(\'+a.id+\');return false">删除记录</a>'))
+      +'</td></tr>';
+  }
+  for(const x of pd){
+    h+='<tr class="pend"><td>-</td><td><b>'+escH(x.name||x.id.slice(0,8))+'</b></td>'
+      +'<td>待批准</td><td><code>'+escH(x.workdir||'-')+'</code></td>'
+      +'<td><code>'+escH(String(x.codex||'-'))+'</code></td>'
+      +'<td>'+(x.seen_s!=null?x.seen_s+'s 前':'-')+'</td>'
+      +'<td><a href="#" onclick="pinAgent(\'+x.id+\');return false">批准</a> · '
+      +'<a href="#" onclick="rejectAgent(\'+x.id+\');return false">忽略</a></td></tr>';
+  }
+  h+='</tbody></table>';
+  if(!ag.length&&!pd.length)h+='<div class="tips">hub 上还没有机器：在 codex 机器上跑一行安装 '
+    +'<code>cd /你的repo &amp;&amp; curl -fsSL '+escH(location.origin)+'/install-agent.sh | bash -s -- --token &lt;AGENT_TOKEN&gt;</code>'
+    +'（工作目录=当前目录，agent 文件装到 codex 同目录）</div>';
+  const row=$('gw_fleet');
+  if(row)row.innerHTML=h;
+  fillAgents(ag,(r.agent||''),$('gateway_agent').value);
+  fleetSeen=ag.length+pd.length;
+  if(el){el.className='res ok';el.textContent='✓ '+ag.length+' 台机器'+(pd.length?(' · '+pd.length+' 台待批准'):'')}
+}
+async function pinAgent(id){
+  const r=await api('/api/hub/pin','POST',{agent_id:id});
+  toast(r.ok?'已批准，机器约 12 秒内接入':'批准失败：'+(r.error||JSON.stringify(r)));
+  setTimeout(loadFleet,false,3000);
+}
+async function rejectAgent(id){
+  const r=await api('/api/hub/reject','POST',{agent_id:id});
+  toast(r.ok?'已忽略':'失败：'+(r.error||''));
+  loadFleet(false);
+}
+async function unpinAgent(id){
+  if(!confirm('把这台机器移出 hub 名单？它会立刻掉线，重新批准才能回来。'))return;
+  const r=await api('/api/hub/unpin','POST',{agent_id:id});
+  toast(r.ok?'已移出名单':'失败：'+(r.error||''));
+  loadFleet(false);
+}
+async function forgetAgent(id){
+  if(!confirm('删除这台机器的记录？它以后重新接入会回到「待批准」列表。'))return;
+  const r=await api('/api/hub/forget','POST',{agent_id:id});
+  toast(r.ok?'记录已删除':('删除失败：'+(r.error||'')));
+  loadFleet(false);
+}
+async function pickAgent(name){
+  $('gateway_agent').value=name;
+  const r=await api('/api/hub/select','POST',{agent:name});
+  toast(r.ok?('已切到 '+name+'（下一条 Codex 指令生效）'):('切换失败：'+(r.error||'')));
+  save();
+  loadFleet(false);
+}
+async function loadHist(manual){
+  const el=$('r_hist');
+  if(manual&&el){el.className='res';el.textContent='读取中…'}
+  const r=await api('/api/history','GET');
+  const log=Array.isArray(r.log)?r.log:[];
+  const box=$('hist_out');
+  if(!log.length){box.innerHTML='<span class="tips">还没有对话记录（在笔上说话、用上面「笔上对话」，或发一条 Codex 指令）</span>';
+    if(el){el.className='res';el.textContent='0 条'}return}
+  let h='';
+  for(const e of log.slice(-60).reverse()){
+    let who=e.role==='user'?'你':'AI';
+    if(e.tag&&e.tag.indexOf('codex@')===0)who=(e.role==='user'?'你 → ':'')+e.tag;
+    else if(e.tag)who=who+'（'+e.tag+'）';
+    const t=e.ts?new Date(e.ts*1000).toLocaleString():'';
+    h+='<div class="e"><span class="who">'+escH(t)+' · '+escH(who)+'</span>'
+      +'<pre>'+escH(e.text||'')+'</pre></div>';
+  }
+  box.innerHTML=h;
+  if(el){el.className='res ok';el.textContent='✓ '+log.length+' 条'}
+}
+async function test(which,id){
+  const el=$('r_'+(which==='gateway'?'gw':which));
+  el.className='res';el.textContent='测试中…';
+  const r=await api('/api/test/'+which,'POST',{});
+  const via=r.dns?(' · 解析 '+r.dns):'';
+  if(r.ok){el.className='res ok';el.textContent='✓ '+r.ms+'ms'+(r.voices?' · '+r.voices.join('/'):'')+(r.detail?' · '+r.detail:'')+via}
+  else{el.className='res bad';el.textContent='✗ '+(r.detail||'失败')+via}
+  if(which==='gateway'&&r.hint)toast(r.hint);
+  if(which==='gateway')fillAgents(r.agents||[],r.agent||'',$('gateway_agent').value);
+  if(which==='gateway')loadFleet(false);
+  refresh(true);
+}
+// 'wide' is for long free-text values (MCP tool names, an AEC line): the cell takes a
+// full row and the value drops to small mono instead of bursting the 150px track
+function cell(k,v,bar,hot,wide){
+  return '<div class="cell'+(wide?' wide':'')+'"><div class="k">'+k+'</div><div class="v'+(wide?' sm':'')+'">'+v+'</div>'
+    +(bar!=null?'<div class="bar"><i class="'+(hot?'hot':'')+'" style="width:'+bar+'%"></i></div>':'')+'</div>';
+}
+async function refresh(now){
+  let m;
+  try{m=await api('/api/metrics','GET')}catch(e){return}
+  $('svc_time').textContent='更新 '+new Date().toLocaleTimeString();
+  for(const s of ['asr','tts','ai','gw','mcp']){
+    $('d_'+s).className='dot '+(m['st_'+s]||'idle');
+  }
+  const a=m.aec||{};
+  $('d_aec').className='dot '+(a.locked?'up':(a.mode==='off'?'idle':'warn'));
+  const g=(kb)=>kb>=1024*1024?(kb/1048576).toFixed(2)+' GB':(kb/1024).toFixed(0)+' MB';
+  let h='';
+  for(let i=0;i<4;i++){
+    const p=m.cpu[i]||0;
+    h+=cell('CPU '+i,p+'%',p,p>90);
+  }
+  h+=cell('CPU 总',m.cpu_total+'%',m.cpu_total,m.cpu_total>90);
+  h+=cell('GPU',m.gpu_mhz+' MHz',null);
+  const mt=m.mem_total_kb,ma=m.mem_avail_kb;
+  h+=cell('内存 (可用)',g(ma)+' / '+g(mt),(mt-ma)*100/mt,(mt-ma)>mt*0.85);
+  h+=cell('Swap',g(m.swap_total_kb-m.swap_free_kb)+' / '+g(m.swap_total_kb));
+  const names=['/data','/system','/oem'];
+  for(let i=0;i<3;i++){
+    const b=m.data_bytes[i],f=m.data_free[i];
+    if(b>0)h+=cell(names[i]+' 剩余',(f/1024/1024/1024).toFixed(2)+' G',b*f>0?(b-f)*100/b:null,(b-f)>b*0.9);
+  }
+  for(let i=0;i<3;i++){
+    const t=m.temp_type&&m.temp_type[i]?m.temp_type[i]:'zone'+i;
+    const v=(m.temp_milli[i]/1000).toFixed(1)+' °C';
+    h+=cell('温度 '+t,v,null);
+  }
+  h+=cell('电池',m.batt_pct+'% · '+(m.batt_plugged==='none'?'电池':m.batt_plugged));
+  h+=cell('网络 (2s)',m.net_rx_kb+' KB↓ / '+m.net_tx_kb+' KB↑');
+  h+=cell('AEC',(a.mode||'off')+(a.locked?(' · 锁定 '+a.delay_ms+'ms · '+a.cancel_db+' dB'):' · 待触发'));
+  if(m.mcp_tools)h+=cell('MCP 工具',m.mcp_tools);
+  if(m.gw_agents)h+=cell('Codex agent',(m.gw_agent||'自动')+' · 在线 '+m.gw_online+'/'+m.gw_agents);
+  if(m.cx_sessions)h+=cell('Codex 会话(该机器)',m.cx_sessions+' 个');
+  if(m.gw_reason)h+=cell('Hub 断开原因',escH(m.gw_reason),null,true,true);
+  const act=m.ai_activity||'空闲';
+  h+=cell('AI 活动',escH(act),null,false,act.length>14);
+  $('mon').innerHTML=h;
+  const f=(v)=>v<0?'—':(v/1000).toFixed(2)+' s';
+  $('lat').textContent='实测延迟：ASR 首字幕 '+f(m.lat_asr_ms)+'　TTS 首音 '+f(m.lat_tts_ms)+'　AI 首 token '+f(m.lat_ai_ms);
+  if(now)location.reload();
+}
+async function loadFrpc(force){
+  const ta=$('frpc_text'), el=$('frpc_state');
+  let r; try{r=await api('/api/frpc','GET')}catch(e){el.textContent='读取失败: '+e.message;return}
+  const st=r.status||{};
+  if(force||(!ta.dataset.dirty&&!ta.value)) ta.value=r.content||'';
+  const age=st.at?(Date.now()/1000-st.at):null;
+  let t=[];
+  if(st.version)t.push('frpc '+st.version);
+  if(st.proxies)t.push('代理 '+st.proxies+' 个');
+  if(st.ports)t.push('端口 '+(st.ports||'').trim());
+  if(st.applied_at&&st.applied_at!=='0')t.push('上次应用 '+new Date(st.applied_at*1000).toLocaleTimeString());
+  if(st.bak==='yes')t.push('有备份');
+  if(age!=null)t.push('root 心跳 '+(age<0?'?':Math.round(age)+'s')+' 前');
+  if(r.pending)t.push('待应用…');
+  el.textContent=t.join(' · ')||'—';
+  const err=$('frpc_err');
+  err.textContent=st.err?('✗ '+st.err):'';
+  err.className='res '+(st.err?'bad':'');
+  if(!r.ok&&force){const e2=$('r_frpc');e2.className='res bad';e2.textContent='✗ '+(r.detail||'')}
+}
+async function saveFrpc(){
+  const el=$('r_frpc');el.className='res';el.textContent='提交中…';
+  let r;
+  try{r=await api('/api/frpc','POST',{content:$('frpc_text').value})}catch(e){el.className='res bad';el.textContent='✗ '+e.message;return}
+  if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'校验没过');return}
+  el.className='res ok';el.textContent='✓ 已提交（'+(r.ports||[]).join('/')+'），等 root 侧 verify + 重启隧道';
+  setTimeout(()=>loadFrpc(true),6000);
+}
+$('frpc_text').addEventListener('input',()=>{$('frpc_text').dataset.dirty='1'});
+load().then(()=>{
+  $('web_pass').dataset.prev=$('web_pass').value?'1':'';
+  refresh(false);
+  loadFrpc(true);
+  setInterval(()=>refresh(false),2000);
+  setInterval(()=>loadFleet(false),10000);
+  loadFleet(false);loadHist(false);
+  setInterval(()=>loadFrpc(false),8000);
+});
+</script>
+</body>
+</html>

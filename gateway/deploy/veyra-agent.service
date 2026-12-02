@@ -1,0 +1,17 @@
+[Unit]
+Description=Veyra codex agent (dials the hub, runs codex in this repo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/agent.py --config __DIR__/agent.config
+Restart=always
+RestartSec=3
+# codex needs to reach its own state (~/.codex) and the repo it edits,
+# so this one deliberately runs as the user that owns the checkout
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

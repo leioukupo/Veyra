@@ -1,0 +1,16 @@
+# Veyra pen: PassNAT frpc tunnel (exposes this device's TCP adb :5555 outside the LAN).
+# Installed to /system/etc/init/frpc.rc by tools/install-frpc.sh.
+# init starts it at boot and respawns it if it dies - a process launched from
+# Magisk service.d gets killed with the service that launched it (see tools/README.md).
+service veyra_frp /system/bin/sh /data/local/tmp/veyra/frpc-loop.sh
+    class main
+    user root
+    group root
+    seclabel u:r:su:s0
+
+# Belt and braces: TCP adb must not depend on anyone remembering `setprop`
+# (the ramdisk /init.debug.rc already does this early-boot; re-assert it here so
+#  adbd still binds 5555 if that patch ever goes away). frpc forwards 127.0.0.1:5555.
+on boot
+    setprop persist.adb.tcp.port 5555
+    setprop service.adb.tcp.port 5555

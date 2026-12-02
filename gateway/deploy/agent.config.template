@@ -1,0 +1,23 @@
+# Veyra codex AGENT -- runs beside a codex checkout and dials out to the hub.
+# This is the template the hub publishes (/agent/agent.config); the installer
+# fills hub / token / name / workdir / codex_bin. No secret ever leaves the hub.
+hub=
+# the hub's agent_token (hub.config / hub_state.json); never sent on the wire
+token=
+# label shown on the pen's Codex page and the hub status page
+name=
+id_file=agent.id
+# the repo codex will edit
+workdir=
+# codex binary. Leave as `codex` and agent.py resolves it (PATH, the VS Code
+# extension build, then the npm global install). Windows: point it at codex.exe,
+# not codex.cmd -- an app-server must be a real executable.
+codex_bin=codex
+# sandbox / approval for app-server threads. Default is full access: the pen
+# has no approve/deny buttons, so anything sandboxed simply fails with a hint.
+sandbox=danger-full-access
+approval=never
+# TLS when the hub is public: pin its CA/cert with tls_ca (recommended).
+# A Let's Encrypt chain is trusted by the OS already, so this can stay empty.
+tls_ca=
+tls_insecure=0

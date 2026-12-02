@@ -1,0 +1,17 @@
+[Unit]
+Description=Veyra codex hub (pen <-> codex agents)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/hub.py --config __DIR__/hub.config
+Restart=always
+RestartSec=2
+# the hub only needs its port and its state file
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

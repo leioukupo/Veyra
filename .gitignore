@@ -1,0 +1,23 @@
+# build output
+build/
+app/veyra.apk
+# runtime state / secrets on disk (tokens live in hub.config, never committed)
+*.pid
+gateway/*.log
+gateway/hub_state.json
+gateway/agent.id
+gateway/fake_*.log
+tmp/
+__pycache__/
+*.pyc
+
+# signing key + its password (the repo must never carry either)
+key/
+
+# local configs that hold pairing tokens (templates are committed instead)
+gateway/agent.config
+gateway/hub.config
+
+# generated PassNAT tunnel config: relay address + account id
+# (commit tools/frpc.toml.example instead)
+tools/frpc.toml

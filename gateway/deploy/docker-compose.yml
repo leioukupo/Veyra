@@ -1,0 +1,28 @@
+# Cloud hub: the pen dials this; codex machines dial it too (outbound only).
+#   cd gateway/deploy && docker compose up -d --build
+# Tokens live in ../hub.config on the host (chmod 600) and survive rebuilds.
+services:
+  hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: veyra-hub
+    restart: unless-stopped
+    ports:
+      # loopback only: the public entry is https://hub.example.com (openresty
+      # terminates TLS and proxies to this), so no plaintext ws:// on the internet
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ../hub.config:/opt/veyra/gateway/hub.config:ro
+      - hub-state:/opt/veyra/gateway/state
+    environment:
+      - VEYRA_STATE=/opt/veyra/gateway/state/hub_state.json
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/health',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+volumes:
+  hub-state:
