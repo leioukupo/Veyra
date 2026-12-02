@@ -212,6 +212,33 @@ if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest | Out-Nul
 Copy-Item -Path (Join-Path $Stage "*") -Destination $Dest -Force
 Remove-Item $Stage -Recurse -Force
 
+# the hub identity must survive an extension update: agent.id lives next to the
+# files we just installed, i.e. inside a version-numbered directory that disappears
+# keyed by the agent name, exactly like agent.py's stable_id_path(): one box can run
+# two agents (two hubs / two repos) and they must not end up sharing an identity
+$safeName     = ($Name -replace '[^A-Za-z0-9._-]', '_')
+$stableIdDir  = Join-Path $env:USERPROFILE ".veyra-agent"
+$stableIdFile = Join-Path $stableIdDir ($safeName + ".id")
+if (-not (Test-Path $stableIdFile)) {
+    $prev = @()
+    foreach ($root in @("$env:USERPROFILE\.vscode\extensions", "$env:USERPROFILE\.vscode-server\extensions")) {
+        if (Test-Path $root) {
+            $prev += Get-ChildItem -Path $root -Filter agent.id -Recurse -ErrorAction SilentlyContinue |
+                     Where-Object { $_.FullName -notlike "$Dest*" }
+        }
+    }
+    $prev = $prev | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($prev) {
+        New-Item -ItemType Directory -Path $stableIdDir -Force | Out-Null
+        Copy-Item $prev.FullName $stableIdFile -Force
+        Say "reusing this machine's hub identity from $($prev.FullName)"
+        Say "  (an agent installed next to codex moves when the extension updates)"
+    } elseif (Test-Path (Join-Path $Dest "agent.id")) {
+        # first run here: keep the id this directory already has
+        Copy-Item (Join-Path $Dest "agent.id") $stableIdFile -Force
+    }
+}
+
 if (Test-Path "$env:USERPROFILE\.codex\auth.json") {
     Say "codex auth: ~/.codex/auth.json found (the agent inherits it)"
 } else {
@@ -230,6 +257,7 @@ foreach ($line in ($cfgText -split "`n")) {
         '^name='     { $l = "name=" + $Name; break }
         "^workdir="  { $l = "workdir=" + (Get-Location).Path; break }
         '^codex_bin=' { $l = "codex_bin=" + $(if ($CodexBin) { $CodexBin } else { $codex }); break }
+        '^id_file='   { $l = "id_file=" + $stableIdFile; break }   # outside the versioned dir
     }
     $lines += $l
 }
@@ -291,6 +319,7 @@ $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/c `"$loopPat
 # the agent must run as the user that owns the codex login, so this is a logon
 # task (not a boot/SYSTEM one): SYSTEM would get an empty ~/.codex
 $trigLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$trigBoot  = New-ScheduledTaskTrigger -AtBoot
 # ... plus a repeating trigger, so a killed/crashed loop comes back within 5 minutes
 # instead of waiting for the next logon (IgnoreNew keeps it to one instance)
 $trigEvery = New-ScheduledTaskTrigger -Once -At (Get-Date) `
@@ -300,24 +329,55 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
            -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
            -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
            -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
-Register-ScheduledTask -TaskName $TaskName -Action $action `
-    -Trigger @($trigLogon, $trigEvery) -Settings $settings `
-    -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
+# S4U = "run whether or not the user is logged on" without storing a password: the
+# process gets no console at all, so closing a cmd window can no longer take the
+# agent down, and an AtBoot trigger means it is up before anyone logs in. Some boxes
+# refuse S4U (no "log on as a batch job" right) -> fall back to an interactive task.
+$logonType = "S4U"
+try {
+    Register-ScheduledTask -TaskName $TaskName -Action $action `
+        -Trigger @($trigLogon, $trigBoot, $trigEvery) -Settings $settings `
+        -User $env:USERNAME -LogonType S4U `
+        -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
+} catch {
+    $logonType = "Interactive"
+    Say "S4U registration failed ($($_.Exception.Message)) -- using an interactive task"
+    Register-ScheduledTask -TaskName $TaskName -Action $action `
+        -Trigger @($trigLogon, $trigEvery) -Settings $settings `
+        -LogonType Interactive `
+        -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
+}
 Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 8
 $live = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*agent.py*--config*$cfgPath*" }
 $info = Get-ScheduledTask -TaskName $TaskName | Get-ScheduledTaskInfo
 Say "task $TaskName  State=$((Get-ScheduledTask -TaskName $TaskName).State)  LastTaskResult=$($info.LastTaskResult)  agent processes: $($live.Count)"
+$recent = ""
 if (Test-Path $logPath) {
+    $recent = (Get-Content $logPath -Tail 12) -join " "
     Say "tail of $logPath :"
     Get-Content $logPath -Tail 6 | ForEach-Object { Say "  $_" }
 } else {
     Say "no $logPath yet -- check it a minute later (the loop writes it as soon as python runs)"
 }
+if ($recent -like "*not approved yet*") {
+    $aid = [regex]::Match($recent, "agent_id ([0-9a-f]{8})").Groups[1].Value
+    Say ""
+    Say "the hub has NOT approved this machine yet -- approve it and it connects by itself"
+    Say "  (the agent retries every 12 s):"
+    Say "  * on the pen: Codex page -> tap the yellow 待批准 chip"
+    Say "  * or in a browser: $Hub/  (log in with the pen token)"
+    if ($aid) { Say "  * or: start-agent curl -> $Hub/api/pin?agent_id=$aid&token=<PEN_TOKEN>" }
+}
 Say "watch:  Get-ScheduledTask $TaskName | Get-ScheduledTaskInfo    ·    notepad `"$logPath`""
 Say "stop:   Stop-ScheduledTask $TaskName   (the loop restarts python, so also kill it:"
 Say '        Get-CimInstance Win32_Process -Filter "Name=''python.exe''" | ? { $_.CommandLine -like ''*agent.py*'' } | % { Stop-Process -Id $_.ProcessId -Force }'
-Say "note:   AtLogOn -- it starts when you log in, not at the boot screen; a boot-time"
-Say "        service would need admin (schtasks /ru with a stored password, or nssm)"
+if ($logonType -eq "S4U") {
+    Say "logon:  S4U (no console window -- closing a cmd window cannot stop it) + AtBoot,"
+    Say "        so it is up before anyone logs in; codex still reads $env:USERPROFILE\.codex"
+} else {
+    Say "logon:  interactive (it starts when you log in). Ask for an admin-run S4U task or a"
+    Say "        service if you need it up before logon."
+}
 Say "then confirm on the hub:  $Hub/api/agents?token=<PEN_TOKEN>"

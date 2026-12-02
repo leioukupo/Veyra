@@ -211,6 +211,8 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 .\install-agent.ps1 -Token <AGENT_TOKEN>
 #   后台靠计划任务 VeyraAgent：AtLogOn + 每 5 分钟重复（IgnoreNew）→ 进程被杀也会回来；
 #   实际执行的是 <安装目录>\agent-loop.cmd（隐藏控制台、崩了 5 s 后重启、输出进 agent.log）
+#   默认用 S4U 登录类型（不进交互会话 -> 没有控制台窗口，关掉 cmd 也不会把 agent 带走）+ AtBoot，
+#   所以开机登录后不点任何东西也在跑；机器不给 S4U 权限时自动退回交互任务并打印说明
 #   看状态：Get-ScheduledTask VeyraAgent | Get-ScheduledTaskInfo   · 日志：notepad <安装目录>\agent.log
 #   停掉：Stop-ScheduledTask VeyraAgent 再把 python 子进程杀了（loop 会重新拉起）
 #   AtLogOn 意味着**登录之后**才跑；开机未登录就要跑的话需要管理员（服务 / schtasks /ru）
@@ -225,6 +227,12 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 - **`codex_bin` 写成绝对路径**：脚本把 `--probe` 探到的路径写进 `agent.config`。裸 `codex` 在
   systemd 的 PATH 里通常找不到，而 agent 与 codex 同目录时 `./codex` 又是相对 run 的 workdir 解析的，
   会报 `codex unavailable: 'codex'`（`agent.py resolve_codex` 现在只接受绝对路径或 PATH 命中的结果）。
+- **agent 身份也搬得出扩展目录**：`agent.id` 默认放在安装目录里，而「装到 codex 同目录」意味着
+  每次扩展升级（`openai.chatgpt-<版本>`）都会搬家 → 新目录会生成新 id，hub 里这台机器变成
+  「待批准」，旧的离线记录还留着（踩过，2026-12-02 Windows 实测）。现在 `load_or_make_id`
+  把身份按 **agent 名字**镜像到 `~/.veyra-agent/<name>.id`（Windows 是 `%USERPROFILE%\.veyra-agent\<name>.id`），
+  本地缺 id 时自动认领镜像；两个安装脚本也会在上一次安装的目录里找回 `agent.id` 复用（并覆盖掉
+  刚生成的新 id）。镜像按名字分文件，所以同一台机器跑两个 agent 不会共用身份。
 - **带版本号的绝对路径不会随 codex 升级失效**：`resolve_codex` 对绝对路径只做「存在才用」，
   不存在就重新发现（PATH → VS Code / vscode-server 扩展里**按 mtime 最新**的 `openai.chatgpt-*/bin/*` 构建 →
   `~/.local/bin`、`/usr/local/bin` → Windows 的 npm/独立/扩展目录），日志里会打
@@ -305,6 +313,7 @@ wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agen
 | 切了机器但回答/标签还是旧机器 | hub 的 `agents`/`state` 带 `agent` 字段、笔端 `selectAgent()` 立即改 `agentName`（对话记录的 `codex@` 标签取自它）；机器掉线时 hub 会清掉这条连接的路由并推一条 `error` |
 | 笔上出现「完全访问权限未开启，操作被沙箱挡住」 | 那台机器的 codex 不是全访问：`agent.config` 的 `sandbox/approval`（默认 `danger-full-access` / `never`）或 `~/.codex/config.toml` 被改小了。改回来 + `systemctl restart veyra-agent`（Windows 重启计划任务 VeyraAgent），再点笔上「新会话」重试；笔端收到 `approval` 会自动拒绝，不会卡住 |
 | agent 报 `codex unavailable: 'codex'` | `codex_bin` 是裸名字且不在 PATH 里（agent 与 codex 同目录时尤其容易踩，见 §4.2）。一行安装会写绝对路径；手工装就 `agent.py --probe` 拿路径填进 `agent.config` |
+| Windows 上机器时在线时离线、日志里 `not approved yet` | 十有八九是 codex/扩展升级把安装目录换了（`openai.chatgpt-<版本>`），新目录里的 `agent.id` 是新身份 → 去笔的 Codex 页点黄色「待批准」chip 批准即可；用当前安装脚本重跑一次会找回旧 `agent.id` 复用（身份镜像在 `%USERPROFILE%\.veyra-agent\<name>.id`） |
 | Windows 上「必须一直开着那个命令窗口」/ 任务 `State=Running` 但 hub 里看不到机器 | 2026-12-02 之前的 `install-agent.ps1` 直接把 python 挂在任务上：没有日志、窗口一关就断、且旧实例还在时 hub 会在两条同 `agent.id` 的连接间来回切换（看起来就是「手工跑才在线」）。**重跑一行安装**即可：现在生成 `agent-loop.cmd`（重启 + `agent.log`）、注册前会杀掉本目录旧 agent 进程、并加 5 分钟重复触发兜底 |
 | 归档/删除点了没动静 | 走的是 `session_op` 回执：笔上会 Toast、agent 日志打 `archive/delete session <key> ok`。归档只是移到 `archived_sessions/`（列表里排到最后并标 `已归档`），删除是 `os.remove`，**不可恢复** |
 | Codex 页会话列表是空的 | 列表来自那台机器的 `~/.codex/sessions`（可用 `$CODEX_HOME` 或 agent.config 的 `codex_home` 改位置）；没这个目录就是真没有记录。agent 日志会打 `sessions: N under <路径>` |

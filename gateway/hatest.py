@@ -45,6 +45,12 @@ def wr(path, lines):
 
 def spawn(cmd, log, env=None):
     fh = open(log, "w")
+    # a hermetic HOME: an agent mirrors its identity into ~/.veyra-agent, and a test
+    # agent must never adopt (or hand out) the developer's own machine identity
+    if "HOME" not in (env or {}):
+        home = os.path.join(TMP, "home")
+        os.makedirs(home, exist_ok=True)
+        env = {**(env or {}), "HOME": home, "USERPROFILE": home}
     # a new session per child: cleanup can then kill the whole tree (an agent
     # leaves a live `codex app-server` behind otherwise) and never shoots itself
     p = subprocess.Popen(cmd, cwd=HERE, stdout=fh, stderr=subprocess.STDOUT,

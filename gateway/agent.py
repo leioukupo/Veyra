@@ -184,18 +184,58 @@ def _ws_version():
         return "MISSING"
 
 
-def load_or_make_id(path):
-    if os.path.exists(path):
-        v = open(path, encoding="utf-8").read().strip()
-        if v:
-            return v
-    v = uuid.uuid4().hex
+# A stable home for an agent's identity. An agent installed next to codex moves
+# every time the VS Code extension updates (openai.chatgpt-<version>), and a new
+# directory would otherwise mean a new agent.id, a re-enrolment and a hub that
+# shows the box as "not approved yet". So each agent also mirrors its id here --
+# keyed by its name, because one box can legitimately run two agents (two hubs,
+# two repos) and they must not start sharing an identity.
+def stable_id_path(name):
+    safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in (name or "agent"))
+    return os.path.join(os.path.expanduser("~"), ".veyra-agent", safe + ".id")
+
+
+def write_id(path, value):
     try:
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.write(fd, v.encode())
+        os.write(fd, value.encode())
         os.close(fd)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def read_id(path):
+    try:
+        return open(path, encoding="utf-8").read().strip()
+    except Exception:
+        return ""
+
+
+def load_or_make_id(path, name=""):
+    stable = stable_id_path(name)
+    local = read_id(path)
+    if local:
+        if not os.path.exists(stable):
+            write_id(stable, local)        # mirror once; a pinned id is never replaced
+        return local
+    # the install directory moved (extension update): adopt the mirrored identity.
+    # Only the file for THIS agent name -- an unnamed one would make two agents on
+    # one box share an id, which the hub then reads as one flapping connection.
+    for cand in (stable,):
+        adopted = read_id(cand)
+        if adopted:
+            log("agent", "adopting this agent's identity from", cand,
+                "(the agent directory moved -- a codex/extension update)")
+            write_id(path, adopted)
+            write_id(stable, adopted)
+            return adopted
+    v = uuid.uuid4().hex
+    write_id(path, v)
+    write_id(stable, v)
     return v
 
 
@@ -214,10 +254,11 @@ class Agent:
         cfg["codex_bin"] = found
         codex_core.configure({k: cfg[k] for k in
                               ("workdir", "codex_bin", "sandbox", "approval")})
+        self.name = cfg["name"] or socket.gethostname() or ""
         self.agent_id = load_or_make_id(
             cfg["id_file"] if os.path.isabs(cfg["id_file"])
-            else os.path.join(HERE, cfg["id_file"]))
-        self.name = cfg["name"] or socket.gethostname() or self.agent_id[:8]
+            else os.path.join(HERE, cfg["id_file"]), self.name)
+        self.name = self.name or self.agent_id[:8]
         self.codex = None
         self.mode = None
         self.version = "unknown"
@@ -543,6 +584,6 @@ async def main():
 
 if __name__ == "__main__":
     try:
-        asyncio.get_event_loop().run_until_complete(main())
+        asyncio.run(main())        # 3.7+; get_event_loop() is deprecated and noisy
     except KeyboardInterrupt:
         pass

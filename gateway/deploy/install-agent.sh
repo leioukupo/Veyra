@@ -200,6 +200,39 @@ case "$DIR" in
                   && echo "      can remove it; re-run this one-liner afterwards to reinstall" ;;
 esac
 
+# ---- hub identity: it must survive an extension update -------------------
+# The install directory is next to codex, i.e. openai.chatgpt-<version>/... ; when the
+# extension updates, a fresh agent.id there would re-enrol the machine as "not approved".
+AGENT_NAME="${NAME:-$(hostname)}"
+SAFE_NAME="$(printf '%s' "$AGENT_NAME" | tr -c 'A-Za-z0-9._-' '_')"
+STABLE_ID="${HOME}/.veyra-agent/${SAFE_NAME}.id"
+if [ ! -f "$STABLE_ID" ]; then
+  PREV=""
+  for root in "$HOME/.vscode-server/extensions" "$HOME/.vscode/extensions"; do
+    [ -d "$root" ] || continue
+    cand="$(ls -t "$root"/openai.chatgpt-*/bin/*/agent.id 2>/dev/null | grep -v "^$DIR/" | head -1)"
+    [ -n "$cand" ] && PREV="$cand" && break
+  done
+  if [ -n "$PREV" ]; then
+    mkdir -p "$(dirname "$STABLE_ID")" && cp -f "$PREV" "$STABLE_ID"
+    echo "identity: reusing $PREV (the hub keeps knowing this machine)"
+  elif [ -f "$DIR/agent.id" ]; then
+    cp -f "$DIR/agent.id" "$STABLE_ID"     # first run here: keep this dir's id
+  fi
+fi
+# point agent.config at that stable path, so an extension update cannot re-enrol us
+python3 -c "
+import re, sys
+p, v = sys.argv[1], sys.argv[2]
+s = open(p, encoding='utf-8').read()
+if re.search(r'(?m)^id_file=.*$', s):
+    s = re.sub(r'(?m)^id_file=.*$', 'id_file=' + v, s)
+else:
+    s = 'id_file=' + v + chr(10) + s
+open(p, 'w', encoding='utf-8').write(s)
+" "$DIR/agent.config" "$STABLE_ID"
+echo "id_file: $STABLE_ID  (survives a codex/extension update)"
+
 # ---- service --------------------------------------------------------------
 PY3="$(command -v python3 || echo /usr/bin/python3)"
 if [ "$SYSTEMD" = 1 ] && command -v systemctl >/dev/null 2>&1 && [ -w /etc/systemd/system ]; then
