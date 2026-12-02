@@ -542,6 +542,12 @@ public class CoreService extends android.app.Service {
     /** passthrough for the web page: GET the hub API (/api/agents, /api/pin ...) */
     public String hubApi(String pathAndQuery) { return gw.hubApi(pathAndQuery); }
 
+    /** the machine this pen is routed to, as the hub last told us */
+    public String hubAgentName() { return gw.agentName(); }
+
+    /** re-read the hub fleet so the web page cannot show a list older than its click */
+    public void hubRefreshFleet() { gw.refreshFleet(); }
+
     /** route this pen (and its later runs) to one machine of the hub fleet */
     public void hubSelect(String agent) { gw.selectAgent(agent); }
 

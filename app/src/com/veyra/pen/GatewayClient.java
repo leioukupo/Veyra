@@ -317,6 +317,24 @@ public class GatewayClient {
 
     public JSONArray fleet() { return agents; }
 
+    /**
+     * Re-pull the fleet over the hub's HTTP API and replace the pushed copy. An
+     * approve/unpin/forget from the web page ends here, otherwise the very next
+     * render shows the list as it was before the click.
+     */
+    public void refreshFleet() {
+        try {
+            JSONObject o = new JSONObject(hubApi("/api/agents"));
+            JSONArray a = o.optJSONArray("agents");
+            JSONArray pd = o.optJSONArray("pending");
+            if (a != null) agents = a;
+            if (pd != null) pending = pd;
+            Metrics.get().setGwFleet(agentName, agents.length(), onlineCount(agents));
+        } catch (Exception e) {
+            Log.w("VeyraGw", "refreshFleet", e);
+        }
+    }
+
     public JSONArray pendingFleet() { return pending; }
 
     private static int onlineCount(JSONArray a) {

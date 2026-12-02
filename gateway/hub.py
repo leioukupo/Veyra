@@ -934,29 +934,51 @@ code{font:12px ui-monospace,monospace;color:#a8bccf}
 <th>请求于</th><th>操作</th></tr></thead><tbody id="p"></tbody></table>
 <div class="ev" id="e"></div>
 <script>
+// The page can be opened with ?token=<pen_token>; action links have to carry it too,
+// otherwise they answer "pen_token required" once the browser stops replaying the
+// Basic auth header. Acting in place (fetch, then re-render) also keeps you from
+// losing the page the moment you click something.
+const TK=(new URLSearchParams(location.search).get('token')||'');
+const U_PIN='/api/pin?agent_id=',U_UNPIN='/api/unpin?agent_id=',
+      U_FORGET='/api/forget?agent_id=',U_REJ='/api/pending_reject?agent_id=';
+function q(u){return u+(TK?('&token='+encodeURIComponent(TK)):'')}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>(
+  {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function act(el){
+  fetch(q(el.href)).then(x=>x.json()).then(j=>{
+    document.getElementById('s').textContent
+      =j.ok?('已'+el.textContent+'，名单已更新')
+            :('操作失败（'+el.textContent+'）：'+(j.error||JSON.stringify(j)));
+    r();
+  }).catch(x=>{document.getElementById('s').textContent='操作失败: '+x});
+  return false;
+}
+function link(u,id,txt){return '<a href="'+u+id+'" onclick="return act(this)">'+txt+'</a>'}
 async function r(){
   let a,e;
-  try{a=await (await fetch('/api/agents')).json();
-      e=await (await fetch('/api/events')).json()}catch(x){
+  try{a=await (await fetch(q('/api/agents'))).json();
+      e=await (await fetch(q('/api/events'))).json()}catch(x){
     document.getElementById('s').textContent='hub unreachable';return}
   document.getElementById('s').textContent=a.agents.length+' agent(s) · '
     +(a.agents.filter(x=>x.online).length)+' online · '+a.pens+' pen(s) connected'
     +(a.pending&&a.pending.length?(' · '+a.pending.length+' awaiting approval'):'')
     +' · enrolment: '+(a.enrolment||'?');
   document.getElementById('b').innerHTML=a.agents.map(x=>'<tr><td><span class="dot '
-    +(x.online?(x.busy?'warn':'up'):'')+'"></span></td><td>'+x.name+'</td><td><code>'
-    +(x.workdir||'-')+'</code></td><td><code>'+((x.codex||'')+' '+(x.mode||''))
-    .trim()+'</code></td><td>'+(x.online?(x.busy?'busy':'idle'):'offline')
+    +(x.online?(x.busy?'warn':'up'):'')+'"></span></td><td>'+esc(x.name)+'</td><td><code>'
+    +esc(x.workdir||'-')+'</code></td><td><code>'+esc(((x.codex||'')+' '+(x.mode||''))
+    .trim())+'</code></td><td>'+(x.online?(x.busy?'busy':'idle'):'offline')
     +'</td><td>'+(x.online?(x.uptime_s||0)+'s':(x.seen_s!=null?x.seen_s+'s ago':'-'))
-    +'</td><td>'+(x.online?'':('<a href="/api/pin?agent_id='+x.id+'">批准</a> · '
-    +'<a href="/api/unpin?agent_id='+x.id+'">移除</a>'))+'</td></tr>').join('')
+    +'</td><td>'+(x.online
+      ?(link(U_UNPIN,x.id,'移出名单')+'（会立刻踢下线）')
+      :(link(U_PIN,x.id,'批准')+' · '+link(U_UNPIN,x.id,'移出名单')+' · '
+        +link(U_FORGET,x.id,'删除记录')))
+    +'</td></tr>').join('')
     ||'<tr><td colspan=7>no agent has ever connected</td></tr>';
   document.getElementById('p').innerHTML=(a.pending||[]).map(x=>'<tr><td>'
-    +(x.name||'?')+'</td><td><code>'+(x.host||'-')+'</code></td><td><code>'
-    +(x.workdir||'-')+'</code></td><td><code>'+((x.codex||'')+' '+(x.mode||'')).trim()
-    +'</code></td><td>'+(x.seen_s!=null?x.seen_s+'s ago':'-')+'</td><td>'
-    +'<a href="/api/pin?agent_id='+x.id+'">批准</a> · '
-    +'<a href="/api/pending_reject?agent_id='+x.id+'">忽略</a></td></tr>').join('')
+    +esc(x.name||'?')+'</td><td><code>'+esc(x.host||'-')+'</code></td><td><code>'
+    +esc(x.workdir||'-')+'</code></td><td><code>'+esc(((x.codex||'')+' '+(x.mode||''))
+    .trim())+'</code></td><td>'+(x.seen_s!=null?x.seen_s+'s ago':'-')+'</td><td>'
+    +link(U_PIN,x.id,'批准')+' · '+link(U_REJ,x.id,'忽略')+'</td></tr>').join('')
     ||'<tr><td colspan=6>none</td></tr>';
   document.getElementById('e').innerHTML=(e.events||[]).slice(-14).reverse()
     .map(v=>new Date(v.t*1000).toLocaleTimeString()+'  '+v.text)

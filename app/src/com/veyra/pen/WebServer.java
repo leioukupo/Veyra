@@ -364,9 +364,11 @@ public class WebServer {
     }
 
     /**
-     * GET /api/hub/agents: the fleet the hub pushed over the WS. When the socket is
-     * down (or has never reported), ask the hub directly over HTTPS so the page can
-     * still approve a machine that just dialed in.
+     * GET /api/hub/agents: the fleet as the hub describes it right now. The WS copy
+     * is only pushed on events, so its "离线（ns 前）" ages and anything that
+     * happened while this pen was disconnected stays invisible -- approve/unpin/forget
+     * then look like a dead button. Ask the hub over HTTP first and fall back to the
+     * pushed copy only when that request fails.
      */
     private JSONObject hubAgents() throws Exception {
         CoreService c = core;
@@ -376,23 +378,27 @@ public class WebServer {
             r.put("error", "服务未就绪");
             return r;
         }
+        try {
+            JSONObject live = new JSONObject(c.hubApi("/api/agents"));
+            if (live.has("agents")) {
+                r.put("ok", true);
+                r.put("source", "http");
+                r.put("agents", live.optJSONArray("agents"));
+                r.put("pending", live.optJSONArray("pending"));
+                r.put("enrolment", live.optString("enrolment"));
+                r.put("agent", c.hubAgentName());
+                return r;
+            }
+            if (live.has("error")) r.put("error", live.optString("error"));
+        } catch (Exception ignored) { /* fall through to the pushed copy */ }
         JSONObject cached = new JSONObject(c.hubFleetJson());
-        if (cached.optInt("up", 0) == 1 || cached.optJSONArray("agents").length() > 0
-                || cached.optJSONArray("pending").length() > 0) {
-            r.put("ok", true);
-            r.put("source", "ws");
-            r.put("agents", cached.optJSONArray("agents"));
-            r.put("pending", cached.optJSONArray("pending"));
-            r.put("agent", cached.optString("agent"));
-            return r;
-        }
-        JSONObject live = new JSONObject(c.hubApi("/api/agents"));
-        r.put("ok", live.has("agents"));
-        r.put("source", "http");
-        r.put("agents", live.optJSONArray("agents"));
-        r.put("pending", live.optJSONArray("pending"));
-        r.put("enrolment", live.optString("enrolment"));
-        if (live.has("error")) r.put("error", live.optString("error"));
+        r.put("ok", cached.optInt("up", 0) == 1
+                || cached.optJSONArray("agents").length() > 0
+                || cached.optJSONArray("pending").length() > 0);
+        r.put("source", "ws");
+        r.put("agents", cached.optJSONArray("agents"));
+        r.put("pending", cached.optJSONArray("pending"));
+        r.put("agent", cached.optString("agent"));
         return r;
     }
 
@@ -422,6 +428,9 @@ public class WebServer {
         } catch (Exception ignored) {}
         JSONObject r = new JSONObject(c.hubApi(api + "?agent_id=" + id));
         Log.i("WebServer", "hubAct " + api + " " + id + " -> " + r);
+        // the page redraws the fleet straight after this: refresh the pushed copy too,
+        // so the chip, the metrics and the table all agree with the hub
+        if (r.optBoolean("ok")) c.hubRefreshFleet();
         return r;
     }
 

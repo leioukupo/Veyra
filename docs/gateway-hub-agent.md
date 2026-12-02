@@ -113,7 +113,7 @@ hub → agent : run{text,id} | approve{approval_id,id} | deny{id} | stop{id}
 
 | 路径 | 说明 |
 |---|---|
-| `GET /` | 状态页：agent 列表（在线/busy/离线、workdir、codex 版本、最后上报）+ 最近事件，2 s 自刷新 |
+| `GET /` | 状态页：agent 列表（在线/busy/离线、workdir、codex 版本、最后上报）+ 最近事件，2 s 自刷新。**批准 / 移出名单 / 删除记录都在页里就地执行**（fetch 后重绘，不跳走）；在线机器也能「移出名单」（立刻踢线），离线机器三条都有；页面 URL 上的 `?token=` 会被带进每个动作请求 |
 | `GET /health` | 无鉴权时只回 `{ok, role, online, auth}`；带令牌时回完整 fleet |
 | `GET /api/agents` `/api/events` | 需 `?token=<pen_token>` 或 Basic（用户名随意）；`/api/agents` 还回 `pending`（待批准机器）与 `enrolment`（open / approval required） |
 | `GET /api/pin?agent_id=<id 前缀或机器名>` | **批准**一台待批准的机器（加入名单，机器 ~12 s 内上线）；机器名重复时不会瞎猜，直接拒绝 |
@@ -211,11 +211,12 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 .\install-agent.ps1 -Token <AGENT_TOKEN>
 #   后台靠计划任务 VeyraAgent：AtLogOn + 每 5 分钟重复（IgnoreNew）→ 进程被杀也会回来；
 #   实际执行的是 <安装目录>\agent-loop.cmd（隐藏控制台、崩了 5 s 后重启、输出进 agent.log）
-#   默认用 S4U 登录类型（不进交互会话 -> 没有控制台窗口，关掉 cmd 也不会把 agent 带走）+ AtBoot，
-#   所以开机登录后不点任何东西也在跑；机器不给 S4U 权限时自动退回交互任务并打印说明
+#   默认用 S4U 登录类型（不进交互会话 -> 没有控制台窗口，关掉 cmd 也不会把 agent 带走）+ **AtStartup**
+#   开机触发器（注意 cmdlet 里没有 -AtBoot，写错会让整个注册步骤抛异常、任务根本不存在），
+#   所以没登录也在跑；开机触发器拿不到或机器不给 S4U 权限时会降级并打印说明，不会中断安装
 #   看状态：Get-ScheduledTask VeyraAgent | Get-ScheduledTaskInfo   · 日志：notepad <安装目录>\agent.log
 #   停掉：Stop-ScheduledTask VeyraAgent 再把 python 子进程杀了（loop 会重新拉起）
-#   AtLogOn 意味着**登录之后**才跑；开机未登录就要跑的话需要管理员（服务 / schtasks /ru）
+#   想真正以 SYSTEM/服务方式开机跑仍需管理员；普通用户下 S4U + AtStartup 已经做到「不登录也在跑」
 # 有本地 checkout 时：cd /root/myrepo && sudo ./deploy/install-agent.sh --token <AGENT_TOKEN>
 ```
 
@@ -315,6 +316,9 @@ wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agen
 | agent 报 `codex unavailable: 'codex'` | `codex_bin` 是裸名字且不在 PATH 里（agent 与 codex 同目录时尤其容易踩，见 §4.2）。一行安装会写绝对路径；手工装就 `agent.py --probe` 拿路径填进 `agent.config` |
 | Windows 上机器时在线时离线、日志里 `not approved yet` | 十有八九是 codex/扩展升级把安装目录换了（`openai.chatgpt-<版本>`），新目录里的 `agent.id` 是新身份 → 去笔的 Codex 页点黄色「待批准」chip 批准即可；用当前安装脚本重跑一次会找回旧 `agent.id` 复用（身份镜像在 `%USERPROFILE%\.veyra-agent\<name>.id`） |
 | Windows 上「必须一直开着那个命令窗口」/ 任务 `State=Running` 但 hub 里看不到机器 | 2026-12-02 之前的 `install-agent.ps1` 直接把 python 挂在任务上：没有日志、窗口一关就断、且旧实例还在时 hub 会在两条同 `agent.id` 的连接间来回切换（看起来就是「手工跑才在线」）。**重跑一行安装**即可：现在生成 `agent-loop.cmd`（重启 + `agent.log`）、注册前会杀掉本目录旧 agent 进程、并加 5 分钟重复触发兜底 |
+| 笔的 Web「Hub 机器」里点「移出名单 / 删除记录」没反应 | 两个独立原因：① 那四个动作没有 try/catch，HTTP 层失败（未鉴权、apk 里还没有这条路由返回 404、hub 不可达）变成**静默的 Promise reject**，看起来就是「点了没反应」—— 现在统一走 `fleetAct()`，失败一定 toast 并在状态行写明原因；② 页面重读的是笔的 WS 推送缓存，而 hub 只在**事件**时推 `agents`，离线条目的「Ns 前」会冻结、笔断线期间的改动也看不见 —— `GET /api/hub/agents` 改成**先向 hub 实时取**（`source:"http"`），失败才回退推送缓存，且 pin/unpin/reject/forget 成功后笔端 `GatewayClient.refreshFleet()` 立刻刷缓存（chip / 监控 / 表格三处一致） |
+| hub 状态页上在线机器没有「移除」入口、点动作整页跳走 | 旧版离线行才有操作列（在线行是空的），链接是裸 `<a href="/api/unpin?...">` 不带 token、点了就把状态页换成一段 JSON。现在三条动作都在页里 fetch 完重绘，在线行也给「移出名单（会立刻踢下线）」，机器名/workdir 走 `esc()` |
+| Windows 一行安装报 `New-ScheduledTaskTrigger: 找不到与参数名称 'AtBoot' 匹配的参数`，之后任务没注册、机器还是要手动开着窗口跑 | `New-ScheduledTaskTrigger` 没有 `-AtBoot`，开机触发器是 **`-AtStartup`**。已改；并把触发器创建包进 try（这台机器不给开机触发器时退回「登录 + 每 5 分钟重复」而不是让安装崩在半路）。**重跑一行安装**即可 |
 | 归档/删除点了没动静 | 走的是 `session_op` 回执：笔上会 Toast、agent 日志打 `archive/delete session <key> ok`。归档只是移到 `archived_sessions/`（列表里排到最后并标 `已归档`），删除是 `os.remove`，**不可恢复** |
 | Codex 页会话列表是空的 | 列表来自那台机器的 `~/.codex/sessions`（可用 `$CODEX_HOME` 或 agent.config 的 `codex_home` 改位置）；没这个目录就是真没有记录。agent 日志会打 `sessions: N under <路径>` |
 | 新机器装完不上线，agent 日志反复 `not approved yet` | 正常：它在「待批准」队列里，去 hub 页或笔的「Hub 机器」卡点批准；机器每 12 s 重试一次 |

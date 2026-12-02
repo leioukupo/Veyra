@@ -756,7 +756,9 @@ let fleetSeen=0;
 async function loadFleet(manual){
   const el=$('r_fleet');
   if(manual&&el){el.className='res';el.textContent='读取中…'}
-  const r=await api('/api/hub/agents','GET');
+  let r;
+  try{r=await api('/api/hub/agents','GET')}
+  catch(e){if(el){el.className='res bad';el.textContent='✗ 读取失败：'+e.message}return}
   const ag=Array.isArray(r.agents)?r.agents:[];
   const pd=Array.isArray(r.pending)?r.pending:[];
   if(!r.ok&&!ag.length&&!pd.length){
@@ -801,27 +803,30 @@ async function loadFleet(manual){
   fleetSeen=ag.length+pd.length;
   if(el){el.className='res ok';el.textContent='✓ '+ag.length+' 台机器'+(pd.length?(' · '+pd.length+' 台待批准'):'')}
 }
-async function pinAgent(id){
-  const r=await api('/api/hub/pin','POST',{agent_id:id});
-  toast(r.ok?'已批准，机器约 12 秒内接入':'批准失败：'+(r.error||JSON.stringify(r)));
-  setTimeout(loadFleet,false,3000);
+// Every fleet action goes through here: an HTTP-level failure (401 / a pen that
+// has no such route yet / a dead hub) used to reject silently, which looked
+// exactly like "the link does nothing". Then the list is re-read after a beat --
+// the pen pulls the hub's own answer over HTTP, so the row cannot be left behind
+// by a WS push that never arrived.
+async function fleetAct(path,id,msg){
+  const el=$('r_fleet');
+  if(el){el.className='res';el.textContent='提交中…'}
+  let r;
+  try{r=await api(path,'POST',{agent_id:id})}
+  catch(e){if(el){el.className='res bad';el.textContent='✗ '+(e.message||e)}
+    toast('操作失败：'+(e.message||e));return}
+  toast(r.ok?msg:('失败：'+(r.error||JSON.stringify(r))));
+  if(r.ok)await loadFleet(false);
 }
-async function rejectAgent(id){
-  const r=await api('/api/hub/reject','POST',{agent_id:id});
-  toast(r.ok?'已忽略':'失败：'+(r.error||''));
-  loadFleet(false);
-}
-async function unpinAgent(id){
+function pinAgent(id){fleetAct('/api/hub/pin',id,'已批准，机器约 12 秒内接入')}
+function rejectAgent(id){fleetAct('/api/hub/reject',id,'已忽略')}
+function unpinAgent(id){
   if(!confirm('把这台机器移出 hub 名单？它会立刻掉线，重新批准才能回来。'))return;
-  const r=await api('/api/hub/unpin','POST',{agent_id:id});
-  toast(r.ok?'已移出名单':'失败：'+(r.error||''));
-  loadFleet(false);
+  fleetAct('/api/hub/unpin',id,'已移出名单');
 }
-async function forgetAgent(id){
+function forgetAgent(id){
   if(!confirm('删除这台机器的记录？它以后重新接入会回到「待批准」列表。'))return;
-  const r=await api('/api/hub/forget','POST',{agent_id:id});
-  toast(r.ok?'记录已删除':('删除失败：'+(r.error||'')));
-  loadFleet(false);
+  fleetAct('/api/hub/forget',id,'记录已删除');
 }
 async function pickAgent(name){
   $('gateway_agent').value=name;

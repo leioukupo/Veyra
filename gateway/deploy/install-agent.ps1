@@ -316,27 +316,34 @@ foreach ($pr in $stale) {
 }
 
 $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/c `"$loopPath`"" -WorkingDirectory $Dest
-# the agent must run as the user that owns the codex login, so this is a logon
-# task (not a boot/SYSTEM one): SYSTEM would get an empty ~/.codex
+# The agent must run as the user that owns the codex login, so the main trigger is a
+# logon one (SYSTEM would get an empty ~/.codex). A repeating trigger brings the loop
+# back within 5 minutes if it is killed (IgnoreNew keeps it to one instance), and
+# -AtStartup -- NOT -AtBoot, which is not a parameter of New-ScheduledTaskTrigger --
+# makes it come up before anyone logs in. Keep that last one optional: a box whose
+# task-scheduler module rejects it must still finish the install, not lose the task.
 $trigLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$trigBoot  = New-ScheduledTaskTrigger -AtBoot
-# ... plus a repeating trigger, so a killed/crashed loop comes back within 5 minutes
-# instead of waiting for the next logon (IgnoreNew keeps it to one instance)
 $trigEvery = New-ScheduledTaskTrigger -Once -At (Get-Date) `
              -RepetitionInterval (New-TimeSpan -Minutes 5) `
              -RepetitionDuration (New-TimeSpan -Days 3900)
+$triggers = @($trigLogon, $trigEvery)
+try {
+    $triggers += New-ScheduledTaskTrigger -AtStartup
+} catch {
+    Say "boot trigger unavailable ($($_.Exception.Message)) -- logon + 5 min repeat only"
+}
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
            -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
            -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
            -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
 # S4U = "run whether or not the user is logged on" without storing a password: the
 # process gets no console at all, so closing a cmd window can no longer take the
-# agent down, and an AtBoot trigger means it is up before anyone logs in. Some boxes
+# agent down, and the startup trigger means it is up before anyone logs in. Some boxes
 # refuse S4U (no "log on as a batch job" right) -> fall back to an interactive task.
 $logonType = "S4U"
 try {
     Register-ScheduledTask -TaskName $TaskName -Action $action `
-        -Trigger @($trigLogon, $trigBoot, $trigEvery) -Settings $settings `
+        -Trigger $triggers -Settings $settings `
         -User $env:USERNAME -LogonType S4U `
         -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
 } catch {
@@ -374,7 +381,7 @@ Say "watch:  Get-ScheduledTask $TaskName | Get-ScheduledTaskInfo    ·    notepa
 Say "stop:   Stop-ScheduledTask $TaskName   (the loop restarts python, so also kill it:"
 Say '        Get-CimInstance Win32_Process -Filter "Name=''python.exe''" | ? { $_.CommandLine -like ''*agent.py*'' } | % { Stop-Process -Id $_.ProcessId -Force }'
 if ($logonType -eq "S4U") {
-    Say "logon:  S4U (no console window -- closing a cmd window cannot stop it) + AtBoot,"
+    Say "logon:  S4U (no console window -- closing a cmd window cannot stop it) + AtStartup,"
     Say "        so it is up before anyone logs in; codex still reads $env:USERPROFILE\.codex"
 } else {
     Say "logon:  interactive (it starts when you log in). Ask for an admin-run S4U task or a"
