@@ -29,16 +29,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: install the sdk pieces build.sh wants
         run: |
-          yes | sdkmanager --install "build-tools;${BUILD_TOOLS}" "platforms;${PLATFORM}" > /dev/null
-          "sdkmanager" --licenses > /dev/null 2>&1 || true
+          # runner 已预装 Android SDK（ANDROID_HOME=/usr/local/lib/android/sdk）。
+          # 不用 android-actions/setup-android：它现在会去装早被移除的 `tools` 包，直接失败。
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then
+            SDKM="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)"
+          fi
+          test -n "$SDKM"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "build-tools;${BUILD_TOOLS}" "platforms;${PLATFORM}" | tail -4
           test -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt2"
           test -f "$ANDROID_HOME/platforms/${PLATFORM}/android.jar"
 
