@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # Release 的变更列表要能看到上一个 tag
 
       # 构建链与本机一致：aapt2 / javac / d8 / zipalign / apksigner 都来自 build-tools 28.0.3，
       # 本机就是 JDK 17 在跑这套（javac 的 -source/-target 1.8 在 17 上仍可用）。
@@ -47,6 +49,15 @@ jobs:
           "$SDKM" --install "build-tools;${BUILD_TOOLS}" "platforms;${PLATFORM}" | tail -4
           test -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt2"
           test -f "$ANDROID_HOME/platforms/${PLATFORM}/android.jar"
+
+      - name: changes since the previous tag
+        run: |
+          # 直接 push 提交、没有 PR，所以 auto release notes 基本是空的：自己列一遍
+          prev="$(git tag --sort=-v:refname | grep -v "^${GITHUB_REF_NAME}$" | head -1)"
+          echo "PREV_TAG=$prev" >> "$GITHUB_ENV"
+          if [ -n "$prev" ]; then git log --no-merges --pretty='- %s' "$prev..HEAD" > changes.md
+          else git log --no-merges --pretty='- %s' -40 > changes.md; fi
+          echo "上一版：${prev:-（无）}，变更 $(wc -l < changes.md) 条"
 
       - name: read the version out of the manifest
         run: |
@@ -102,6 +113,10 @@ jobs:
         run: |
           {
             echo "构建自 \`${GITHUB_SHA}\`（workflow run #${GITHUB_RUN_NUMBER}）。"
+            echo
+            if [ -n "${PREV_TAG:-}" ]; then echo "## 本版变更（${PREV_TAG} → ${GITHUB_REF_NAME}）"; else echo "## 近期变更"; fi
+            echo
+            cat changes.md
             echo
             echo "- 包名 \`com.veyra.pen\`，\`versionName=${VERSION_NAME}\` / \`versionCode=${VERSION_CODE}\`"
             echo "- 安装：\`adb connect <笔的 adb 地址> && adb -s <地址> install -r ${APK_NAME}\`"
