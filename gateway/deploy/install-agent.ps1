@@ -274,6 +274,10 @@ if ($LASTEXITCODE -ne 0) {
     Say "probe says something is missing -- fix it before the task will work"
 }
 Say "wrote $cfgPath (hub=$($Hub -replace '^http','ws') name=$Name workdir=$((Get-Location).Path))"
+if ((Get-Location).Path -eq $env:USERPROFILE) {
+    Say "NOTE: you ran this from your home folder, so codex will treat $env:USERPROFILE as the"
+    Say "      project. cd into the repository you want edited and run the install again."
+}
 
 # ------------------------------------------------------ run at every logon
 Step "service"
@@ -336,30 +340,69 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
            -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
            -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
            -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
-# S4U = "run whether or not the user is logged on" without storing a password: the
-# process gets no console at all, so closing a cmd window can no longer take the
-# agent down, and the startup trigger means it is up before anyone logs in. Some boxes
-# refuse S4U (no "log on as a batch job" right) -> fall back to an interactive task.
-$logonType = "S4U"
+# "Run whether or not the user is logged on", without storing a password, is an S4U
+# PRINCIPAL. It is not an option of Register-ScheduledTask -- that cmdlet has no
+# -LogonType, so writing one aborts the registration with
+# "找不到与参数名称 'LogonType' 匹配的参数" and leaves no task at all (2026-12-02, hit on
+# the user's box: the agent only ran while a console stayed open). Logon type comes from
+# New-ScheduledTaskPrincipal and is handed over with -Principal: the process then gets no
+# console, so closing a cmd window cannot take it down, and the startup trigger can run it
+# before anyone logs in.
+$desc = "Veyra codex agent: dials the hub, edits $((Get-Location).Path)"
+$logonType = "Interactive"
+$principal = $null
 try {
-    Register-ScheduledTask -TaskName $TaskName -Action $action `
-        -Trigger $triggers -Settings $settings `
-        -User $env:USERNAME -LogonType S4U `
-        -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" `
+                                            -LogonType S4U -RunLevel Limited
 } catch {
-    $logonType = "Interactive"
-    Say "S4U registration failed ($($_.Exception.Message)) -- using an interactive task"
+    Say "no New-ScheduledTaskPrincipal on this box ($($_.Exception.Message)) -- interactive task only"
+}
+if ($principal) {
+    try {
+        Register-ScheduledTask -TaskName $TaskName -Action $action `
+            -Trigger $triggers -Settings $settings -Principal $principal `
+            -Description $desc -Force | Out-Null
+        $logonType = "S4U"
+    } catch {
+        Say "S4U registration failed ($($_.Exception.Message)) -- using an interactive task"
+    }
+}
+if ($logonType -ne "S4U") {
+    # the plain form (no -User, no -Principal) is the one that has always worked here:
+    # it runs as the current user, only while logged on
     Register-ScheduledTask -TaskName $TaskName -Action $action `
         -Trigger @($trigLogon, $trigEvery) -Settings $settings `
-        -LogonType Interactive `
-        -Description "Veyra codex agent: dials the hub, edits $((Get-Location).Path)" -Force | Out-Null
+        -Description $desc -Force | Out-Null
+}
+
+function AgentProcs {
+    @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like "*agent.py*--config*$cfgPath*" })
 }
 Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 8
-$live = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like "*agent.py*--config*$cfgPath*" }
+$live = AgentProcs
 $info = Get-ScheduledTask -TaskName $TaskName | Get-ScheduledTaskInfo
+# S4U also needs the "log on as a batch job" right, which some boxes withhold: the task
+# then registers fine but every start fails (0x80070569). Rather than leave a task that
+# never runs, re-register it interactive -- a working agent beats a boot-time one.
+if ($logonType -eq "S4U" -and $live.Count -eq 0) {
+    Say "S4U task started nothing (LastTaskResult=$($info.LastTaskResult)) -- this account"
+    Say "probably lacks 'log on as a batch job' -- re-registering as an interactive task"
+    $logonType = "Interactive"
+    Register-ScheduledTask -TaskName $TaskName -Action $action `
+        -Trigger @($trigLogon, $trigEvery) -Settings $settings `
+        -Description $desc -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
+    Start-Sleep -Seconds 8
+    $live = AgentProcs
+    $info = Get-ScheduledTask -TaskName $TaskName | Get-ScheduledTaskInfo
+}
 Say "task $TaskName  State=$((Get-ScheduledTask -TaskName $TaskName).State)  LastTaskResult=$($info.LastTaskResult)  agent processes: $($live.Count)"
+if ($live.Count -eq 0) {
+    Say "no agent process yet: 267009 means it IS running; 0x80070569 = logon failure;"
+    Say "0x41309 = the task is waiting for a trigger. Read the log tail below before re-running."
+}
 $recent = ""
 if (Test-Path $logPath) {
     $recent = (Get-Content $logPath -Tail 12) -join " "
