@@ -117,6 +117,8 @@ public class MainActivity extends Activity implements UiHub.Sink {
     /** what the middle of the Codex page shows right now: list | detail | stream */
     private String cxView = "list";
     private TextView btnStop, btnReset, btnReplay, btnSend;
+    /** the voiceprint that replaces the status text while the pen is talking */
+    private WaveView cxWave;
     /** what 「播报」 should read out: the last codex answer, else the last AI answer
      *  (both are per process, so after an install/restart they start empty -- and
      *  then the button has to say so instead of doing nothing) */
@@ -390,12 +392,22 @@ public class MainActivity extends Activity implements UiHub.Sink {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         hide(codexPage);
 
+        // the top bar doubles as the voiceprint: while the pen is talking the wave covers
+        // the whole bar (real output amplitude), instead of a long sentence of status text
+        FrameLayout cxTop = new FrameLayout(this);
+        cxTop.setPadding(dp(10), dp(4), dp(10), dp(2));
         cxState = tv("Codex: --", 12, DIM, null);
         cxState.setMaxLines(2);
         cxState.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        cxState.setPadding(dp(10), dp(4), dp(10), 0);
-        codexPage.addView(cxState, new LinearLayout.LayoutParams(
+        cxTop.addView(cxState, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cxWave = new WaveView(this);
+        cxWave.setVisibility(View.GONE);
+        cxTop.addView(cxWave, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // tall enough for two lines of status text: the voiceprint uses the same bar
+        codexPage.addView(cxTop, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         // one chip per codex agent; tap it to route this pen to that machine
         HorizontalScrollView cxAgentScroll = new HorizontalScrollView(this);
@@ -1082,6 +1094,11 @@ public class MainActivity extends Activity implements UiHub.Sink {
     @Override
     public void onTtsState(String s) {
         ttsOn = "speaking".equals(s);
+        if (cxWave != null) {
+            cxWave.setVisibility(ttsOn ? View.VISIBLE : View.GONE);
+            if (cxState != null) cxState.setVisibility(ttsOn ? View.INVISIBLE : View.VISIBLE);
+            if (!ttsOn) cxWave.clear();
+        }
         lightDot(dotTts, ttsOn, false);
         if (!"speaking".equals(s) && aiState == AiState.SPEAKING) {
             // a call is not over just because one answer finished
@@ -1091,6 +1108,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onTtsAmplitude(int rms) {
+        if (cxWave != null && ttsOn) cxWave.push(rms);
         if (aiState == AiState.SPEAKING) speakWave.push(rms);
     }
 
@@ -1269,9 +1287,9 @@ public class MainActivity extends Activity implements UiHub.Sink {
                     : "没有可播报的回答：这一屏上没有 codex 回答，也没问过 AI（打开一条会话或先跑一轮）");
             return;
         }
+        // no text receipt: onTtsState flips the voiceprint in at once, and a second press
+        // (which now shows 「已打断播报」) is the way back
         UiHub.cmdGwReplay(pick[1]);
-        String head = pick[1].length() > 16 ? pick[1].substring(0, 16) + "\u2026" : pick[1];
-        setCxState("正在播报" + pick[0] + "（再按一次 = 打断）：" + head.replace('\n', ' '));
     }
 
     /**
