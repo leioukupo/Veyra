@@ -171,6 +171,33 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
 - 也不碰机器上 codex 的会话文件（那些要走第③页的长按归档/删除，真落在那台机器上）。
 - 按下去会先弹确认，正文里写清「会清掉 / 不会动」两栏；接口回执也带「MCP 记忆未动」。
 
+## 排错：AI 页一直「正在思考…」
+
+一条语音回合的正常日志链（`adb logcat -v time | grep -E "AsrLink|AiClient|CoreService|VeyraGw"`）：
+
+```
+AsrLink : capture open vadMs=1100 source=mic          # 按下 203，麦克风开了
+AsrLink : http asr (utterance) 1968ms -> <识别文本>     # ASR 回来了
+CoreService: asr final -> page=2 codex=false ...       # 路由：第②页交给 AI
+AiClient: asking depth=0 /chat/completions msgs=40 tools=119 bytes=78675 stream=true
+AiClient: response headers 200 after 4649 ms           # 端点开始回话
+AiClient: round depth=0 finish=stop text=26 reasoning=0 tools=119 calls=0 effort=high
+```
+
+- 有 `asking` 但没有 `response headers` → 请求发出去了、端点/网络没回应：现在最多等 **90 s** 读超时
+  （整轮 180 s `callTimeout`）就会变成红色错误，不再挂 5 分钟。
+  旧版 `readTimeout=300s` + 连接池不过期，是「一直正在思考、后台却没收到请求」的根因：
+  笔在 NAT/透明代理后面，空闲 TLS 会被悄悄掐掉（hub 那条链路同一时刻就报过
+  `SSLException: Read error … Software caused connection abort`），写进这种半死连接的请求没人应答。
+  现在空闲连接 **45 s** 就淘汰，不会复用一条已死的。
+- **没有 `asking`** → 请求根本没发出：要么识别为空（AsrLink 直接跳过 whisper，界面会显示
+  「识别中…（还没发给 AI）」而不是「正在思考」，然后弹「没听到什么」），要么停在第③页（草稿等「发送」）。
+- 界面文案现在会区分：**「识别中…（还没发给 AI）」** = 还在等 ASR；**「正在思考…」** = 请求真的在飞。
+- 变慢的另一半原因是上下文本身：`msgs=40 bytes=78675` 是 20 轮历史 + 119 个工具 schema。
+  Web 页「清空对话记录（AI 上下文 + 笔上记录）」能把它瘦下来（不碰 MCP 记忆），首 token 明显变快。
+- 静默房间会被 whisper 编出句子（实测「BOSS发飙，二话不说，拽起小迪就往外跑。他。」），
+  然后这句话真的会去问 AI —— 觉得回答莫名其妙时先看 `http asr` 那行的文本是什么。
+
 ## AI 思考强度 / MCP 排错
 
 - **思考强度**（`ai_reasoning`）：Web 页 AI 卡片下拉，`跟随模型 / 无思考 / 极简 / 低 / 中 / 高 / 极高`；

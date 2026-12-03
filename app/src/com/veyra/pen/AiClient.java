@@ -70,7 +70,15 @@ public class AiClient {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final OkHttpClient http = new OkHttpClient.Builder().dns(VeyraDns.get())
             .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(300, TimeUnit.SECONDS)
+            // The pen lives behind NAT / a transparent proxy that silently drops idle TLS
+            // (same device, same host: the hub link logs "SSLException: Read error ...
+            // Software caused connection abort"). A request written into such a half-dead
+            // pooled socket used to sit on 正在思考… for the whole 300 s read timeout while
+            // the backend never saw a byte. So: drop idle connections before they go stale,
+            // fail a stalled read, and cap the round.
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS)
+            .connectionPool(new okhttp3.ConnectionPool(2, 45, TimeUnit.SECONDS))
             .build();
     private final McpClient mcp;
 
@@ -269,12 +277,17 @@ public class AiClient {
                     : chatBody(cfg, msgs, send);
 
             String path = responses ? "/responses" : "/chat/completions";
+            final String payload = body.toString();
             Request.Builder rb = new Request.Builder()
                     .url(base + path)
-                    .post(RequestBody.create(JSON, body.toString()));
+                    .post(RequestBody.create(JSON, payload));
             String key = cfg.aiKey();
             if (key != null && !key.isEmpty()) rb.header("Authorization", "Bearer " + key);
 
+            // 「界面说在思考、后台却没收到」这个问题只有把请求真的发出去那一刻打出来才查得清
+            Log.i("AiClient", "asking depth=" + depth + " " + path + " msgs=" + msgs.size()
+                    + " tools=" + send.size() + " bytes=" + payload.length()
+                    + " stream=" + cfg.aiStream());
             final Call c = http.newCall(rb.build());
             active = c;
             c.enqueue(new okhttp3.Callback() {
@@ -288,6 +301,8 @@ public class AiClient {
 
                 @Override
                 public void onResponse(Call call, Response resp) {
+                    Log.i("AiClient", "response headers " + resp.code() + " after "
+                            + (System.currentTimeMillis() - t0) + " ms");
                     try (Response r = resp) {
                         if (!r.isSuccessful()) {
                             String err = r.body() != null ? r.body().string() : "";

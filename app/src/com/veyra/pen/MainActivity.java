@@ -79,6 +79,12 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private TextView idleView, subtitleView, thinkView, speakText, errorView;
     /** what the AI turn is busy with while no answer text is on screen */
     private String aiPhase;
+    /**
+     * Is a request really in flight? A closed take sets THINKING before the transcript
+     * comes back, and a take with nothing voiced never sends anything (AsrLink skips
+     * whisper) - so THINKING without this flag means "还在等识别", not "AI 在想".
+     */
+    private boolean askRouted;
     /** call mode is live (the mic stays open for the whole conversation) */
     private boolean callOn;
     private TextView callBar;
@@ -196,7 +202,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
                         // for 「发送」, so the state machine goes back to rest
                         setAiState(AiState.IDLE);
                         setDraft(DRAFT_DONE, cxDraftText);
-                    } else setAiState(AiState.THINKING);
+                    } else showWaitingForAsr();
                 } else {
                     endedTake = false;
                     UiHub.cmdListenToggle();
@@ -1063,10 +1069,17 @@ public class MainActivity extends Activity implements UiHub.Sink {
     @Override
     public void onAsrFinal(String text) {
         if (text == null || text.trim().isEmpty()) {
-            // call mode: an empty turn is not the end of the call, the mic stays open
-            if (aiState == AiState.LISTENING && !callOn) setAiState(AiState.IDLE);
+            // nothing was heard, so nothing was ever sent: the page has to come off
+            // 「思考中」 (2026-12-03: a silent take is skipped by AsrLink, the empty final
+            // used to be ignored while the ending gesture had already set THINKING, and the
+            // AI page sat on 正在思考… forever with no request at the backend)
+            if (!callOn && (aiState == AiState.LISTENING
+                    || (aiState == AiState.THINKING && !askRouted)))
+                showError("没听到什么（这一句没识别到内容）— 再按 203 说一次");
             if (page == UiHub.PAGE_CODEX && !callOn)
                 setDraft("没听到什么 — 再长按 菜单键(203) 重说", cxDraftText);
+            askRouted = false;
+            aiPhase = null;
             return;
         }
         // routing happens in CoreService (page-dependent); UI moves to thinking
@@ -1077,6 +1090,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         } else {
             aiAnswer.setLength(0);
             aiPhase = null;
+            askRouted = true;            // CoreService routes this final to the AI
             setAiState(AiState.THINKING);
         }
     }
@@ -1119,7 +1133,23 @@ public class MainActivity extends Activity implements UiHub.Sink {
     }
 
     private String thinkLabel() {
-        return aiPhase == null ? "正在思考…" : "正在思考…\n" + aiPhase;
+        String head = askRouted ? "正在思考…" : "识别中…（还没发给 AI）";
+        return aiPhase == null ? head : head + "\n" + aiPhase;
+    }
+
+    /**
+     * The take was closed by hand / by the second hold: the transcript may still be on its
+     * way, or there may be none at all. Never claim the AI is thinking before a request
+     * actually went out, and do not leave this state hanging if no final ever arrives.
+     */
+    private void showWaitingForAsr() {
+        askRouted = false;
+        aiPhase = null;
+        setAiState(AiState.THINKING);
+        handler.postDelayed(() -> {
+            if (aiState == AiState.THINKING && !askRouted && !callOn)
+                showError("没等到识别结果：ASR 那边没回话（检查 Web 页的「语音识别」）— 再按 203 说一次");
+        }, 20000);
     }
 
     @Override
@@ -1133,6 +1163,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onAiDone(String full) {
+        askRouted = false;
         if (full != null && !full.trim().isEmpty()) lastAiAnswer = full;
         if (aiState == AiState.SPEAKING) {
             // stay until TTS finishes (onTtsState flips to idle)
@@ -1144,6 +1175,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onAiError(String message) {
+        askRouted = false;
         showError("AI: " + message);
     }
 
@@ -2029,7 +2061,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
                     // listening + a fresh tap = 「我说完了」: send now, don't wait for
                     // the silence window
                     UiHub.cmdEndListenNow();
-                    setAiState(AiState.THINKING);
+                    showWaitingForAsr();
                     return true;
                 }
                 // interrupting and then listening are the same gesture: 一次短按 =

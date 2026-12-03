@@ -348,6 +348,13 @@ public class GatewayClient {
 
     public JSONArray pendingFleet() { return pending; }
 
+    /** one short line per hub frame: the frame is the signal, the payload is not */
+    private static String briefFrame(String text) {
+        if (text == null) return "null";
+        String head = text.length() > 90 ? text.substring(0, 90) + "…" : text;
+        return "len=" + text.length() + " " + head.replace('\n', ' ');
+    }
+
     private static int onlineCount(JSONArray a) {
         int n = 0;
         for (int i = 0; i < a.length(); i++) {
@@ -377,8 +384,10 @@ public class GatewayClient {
         try (Response r = http.newBuilder().readTimeout(8, TimeUnit.SECONDS).build()
                 .newCall(new Request.Builder().url(url).get().build()).execute()) {
             String b = r.body() == null ? "" : r.body().string();
-            Log.i("VeyraGw", "hubApi " + pathAndQuery + " -> HTTP " + r.code() + " "
-                    + (b.length() > 200 ? b.substring(0, 200) + "…" : b));
+            // the fleet payload is ~1.5 KB and arrives on a timer: logging it whole used to
+            // flush every other line out of the pen's 256 KB logcat ring buffer
+            Log.i("VeyraGw", "hubApi " + pathAndQuery + " -> HTTP " + r.code()
+                    + " len=" + b.length() + " " + (b.length() > 80 ? b.substring(0, 80) + "…" : b));
             return b.isEmpty() ? "{\"ok\":false,\"error\":\"HTTP " + r.code() + "\"}" : b;
         } catch (Exception e) {
             Log.w("VeyraGw", "hubApi " + pathAndQuery, e);
@@ -414,7 +423,7 @@ public class GatewayClient {
 
         @Override
         public void onMessage(WebSocket w, String text) {
-            Log.d("VeyraGw", "onMessage: " + text);
+            Log.d("VeyraGw", "onMessage: " + briefFrame(text));
             try {
                 JSONObject o = new JSONObject(text);
                 String type = o.optString("type");
