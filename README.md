@@ -1,140 +1,102 @@
-# Veyra
+# Veyra — TS500 语音笔
 
-TS500「Android OCR Pen」（Rockchip RK3326 / Android 8.1 userdebug）语音笔项目：
-长按说话 → ASR → AI / Codex → TTS 播报，配 Web 配置与监控页。
-讲话键**松手不结束**：等 `asr_vad_ms`（默认 900 ms）静音由服务端/本地收尾，想立刻结束就再长按一次主键；
-主键按一下重播上次回答，**松手不会停**，播报中再按一次才打断。
+长按说话 → 转文字 → AI（带 MCP 工具）/ Codex → 语音播报；配一个 Web 配置与监控页。
+Codex 那一路是 **一台云 hub + 多台机器上的 agent 反连**（Beszel 式拓扑），笔只连云 hub，
+codex 机器不需要任何入站端口。
 
-## 文档
+- 设备：TS500「Android OCR Pen」— Rockchip RK3326 / Android 8.1 userdebug / 480×800 竖屏 / 已 root
+- App：`com.veyra.pen`（minSdk 21，无第三方 UI 库，只带 okhttp），HTTP 服务在 `:8080`
+- 两个物理键：**203 = 菜单键（说话）**、**202 = 主键（重播）**，长按 500 ms 判定，短按交还系统 HOME/BACK
 
-- [docs/plan.md](docs/plan.md) — 实现方案 v3（含各任务状态与验收结果）
-- [docs/device-TS500.md](docs/device-TS500.md) — 设备详尽文档（硬件 / 系统 / 分区 / 当前开发状态 / 调试速查）
-- [docs/gateway-hub-agent.md](docs/gateway-hub-agent.md) — Codex 通路：云 hub + 反连 agent（Beszel 式）架构 / 协议 / 部署
-- [tools/README.md](tools/README.md) — 笔端 root 侧按键守护（keyd）与设备侧一键安装/自测方法
+## 现在的状态（2026-12-03 实测）
+
+- 三页 UI，**左右滑动切换**：① 应用列表 ② AI 对话 ③ Codex；第②页下滑开对话历史抽屉，
+  顶部是 `ASR / TTS / AI / GW` 四个状态灯 + 实时电量 `xx%`（灯色即状态，超出配置的端点会标黄/红）。
+- 语音与 AI **都走同一个 OpenAI 兼容网关**（现场没有 GPU 再自建 ASR/TTS）：
+  `whisper-1` 整段转写、`tts-1` 逐句流式播（24k PCM）、AI `stream=false`（网关不吐 SSE）。
+  默认是**一问一答**：长按 203 开始说，**松手可以一直讲**，停顿自动送 AI。
+- 第③页列出**那台机器上 codex 已有的会话**（读 codex 自己的索引，标题/「已归档」与机器上的 Codex 面板一致），
+  点开按窗口读长会话（打开落在最新一段，往上滑加载更早的）；**长按 = 归档 / 删除**，
+  两条都走 codex 自己的 `thread/archive` / `thread/delete`，文件与索引行一起处理 —— 不再留下
+  「新聊天」那种点开报错的空条目（见 [docs/gateway-hub-agent.md](docs/gateway-hub-agent.md) §6）。
+- 车队当前两台在线：`pve-codex`（Linux）与 `LEIOUKUPO-WIN`（Windows，开机自启、隐藏启动器）。
+- 验收：`gateway/hatest.py` **75 项**（假 codex，不碰真模型、不出网）、`./hatest.py --smoke` 10 项
+  打生产 hub、`./selftest.py "…"` 对真 hub+agent+codex 跑一个真回合。
+
+## 通路
+
+```
+笔 com.veyra.pen
+ ├── HTTPS ──► AI / ASR / TTS：同一个 OpenAI 兼容网关 {base}/v1（令牌 = ai_key，端点全在 Web 页填）
+ ├── HTTPS ──► MCP 服务器（tools/list + tools/call，可按服务器/单个工具开关）
+ └── WSS  ───► hub（云，hub.py，Docker）◄──反连── agent.py ×N（每台 codex 机器，只出站）
+                        └─► 该机自己的 codex：常驻 app-server（回退 codex exec），继承它的 ~/.codex 登录与配置
+```
+
+## 快速上手
+
+> 仓库里的 `203.0.113.x`、`*.example.com` 都是**占位**（推 GitHub 前统一打码）。
+> 真地址/令牌只在未跟踪的 `tmp/ENDPOINTS.md`、笔的 `shared_prefs` 和 hub 机器的 `hub.config` 里；
+> 签名口令 `key/pass`（未跟踪），`build.sh` 也可读 `VEYRA_KS_PASS`。
+
+```bash
+./build.sh                                   # aapt2 → javac → d8 → zipalign → apksigner → js-check → api-check
+adb connect 203.0.113.10:12993               # 笔（公网 adb，隧道会掉，先 connect）
+adb -s 203.0.113.10:12993 install -r app/veyra.apk
+./tools/install-device.sh                    # 幂等设备侧：keylayout / keyd 守护 / appops / home App / frpc
+
+gateway/deploy/install-hub.sh --port 8765    # 云 hub（systemd 版；现场用的是 gateway/deploy/docker-compose.yml）
+                                             # 打印 AGENT_TOKEN / PEN_TOKEN
+
+# 每台 codex 机器：**在要让 codex 改的仓库目录里**跑一行安装（agent 文件从 hub 取，逐个 sha256 校验）
+cd /root/myrepo && curl -fsSL https://hub.example.com/install-agent.sh | bash -s -- --token <AGENT_TOKEN>
+#   已装好的 codex 会被 --probe 探到并复用，不重复装 codex；agent 装到 codex 同目录；没有 --workdir
+#   Windows：iwr https://hub.example.com/install-agent.ps1 -OutFile ia.ps1; .\ia.ps1 -Token <AGENT_TOKEN>
+#   AGENT_TOKEN：在 hub 机器上 `grep agent_token gateway/hub.config`
+#   新机器先进「待批准」：笔的 Web 页「Hub 机器」卡或 hub 状态页点「批准」即接入
+#   agent 不会自更新：升级 = 在原目录重跑这一行
+
+gateway/start.sh                             # 本机同时跑 hub + agent（本地联调，循环守护）
+gateway/restart.sh                           # 联调时连 fake_asr / fake_tts / fake_ai 一起拉起
+```
+
+## Web 页（`http://<笔 IP>:8080`）
+
+HTTP Basic（用户 `veyra` + 访问密码）。8080 会被 frpc 映射到公网，所以 `ai_key` / `web_pass`
+只在带正确用户名密码的请求里回明文，未鉴权一律 `********`。
+
+| 卡片 | 要点 |
+|---|---|
+| 语音 / AI | 端点、模型、音色、`流式`、思考强度、VAD 门限；两栏留空 = 功能关掉并在笔屏明确提示 |
+| 端点测试 | ASR / TTS / AI / MCP / Hub 各一个测试按钮，返回 `ok` + 往返耗时 |
+| 监控 | 2 s 刷新：四个状态灯与原因、CPU/内存/磁盘/温度/网络、队列与播报字节、`cx_sessions` 等 |
+| 笔上对话 | `POST /api/chat`：打字走完整管线（历史 + MCP + 笔屏同步 + 自动播报），没麦克风时用 |
+| MCP | 逐个服务器展开**工具名 + 描述**，每个工具/整台服务器可单独开关 |
+| Hub 机器 | 单选要驱动的机器；待批准的就地点「批准」；也能移出名单/删除记录（失败一定 toast） |
+| Codex 会话 | 与笔第③页同一份历史：点标题展开、分页加载、每行「归档 / 删除」 |
+| 远程访问 | 直接编辑笔上的 frpc 配置（PassNAT 隧道），改完即生效 |
 
 ## 目录
 
-- `app/` — `com.veyra.pen`（3 页 UI + ASR/TTS/AI/Gateway 客户端 + WebServer `:8080`）
-- `web/index.html` — 配置 / 端点测试 / 监控页（构建时打进 APK 的 res/raw）
-- `gateway/` — Codex 通路：**`hub.py`（云 hub，笔连它）+ `agent.py`（codex 机器反连 hub）**，
-  旧单进程 `gw.py` 保留作回退；另有 fake ASR/TTS/AI 联调服务与 `hatest.py` 验收（30 项）
-- `tools/` — keyd 守护、设备侧安装脚本（含 PassNAT frpc 隧道 + Web 桥）、构建链 API 检查
-- `build.sh` — 手动工具链出 `app/veyra.apk`（aapt2 → javac → d8 → zipalign → apksigner → api-check）
+- `app/` — 笔端 App：三页 UI + `AsrLink`/`TtsEngine`/`AiClient`/`GatewayClient`/`McpClient` + `WebServer :8080`
+- `web/index.html` — 配置 / 测试 / 监控页（构建时打进 APK 的 `res/raw`，与 `app/res/raw/index.html` 同源）
+- `gateway/` — Codex 通路：`hub.py`（云 hub）+ `agent.py`（机器侧反连）+ `codex_sessions.py`（读那台机器的会话索引/journal）
+  + `veyra_net.py` / `fake_asr|tts|ai|codex.py` / `hatest.py`（75 项）/ `selftest.py` / `deploy/`（Docker、systemd、两份一行安装脚本）
+- `tools/` — 笔端 root 侧：`keyd` 按键守护、`install-device.sh`、frpc 安装与控制、`js-check.py` / `api-check.py` / `web-smoke.mjs`
+- `docs/` — 见下
+- `build.sh` — 手动工具链出 `app/veyra.apk`（不依赖 Gradle/Android Studio）
 
-## 快速上手
-> 本文与 docs/ 里的 `203.0.113.x`、`*.example.com` 都是**占位**（推 GitHub 前统一打码）；
-> 真地址与令牌位置见本机 `tmp/ENDPOINTS.md`（未跟踪）。签名口令在 `key/pass`（未跟踪），
-> `build.sh` 也可读 `VEYRA_KS_PASS`。
+## 文档
 
+- [docs/plan.md](docs/plan.md) — 实现方案 v3 + 逐任务验收记录（T1…T32，每条都带实测证据）
+- [docs/gateway-hub-agent.md](docs/gateway-hub-agent.md) — Codex 通路：架构 / 协议 / 部署 / 运维 / 排查表
+- [docs/device-TS500.md](docs/device-TS500.md) — 设备详尽文档：硬件、系统、分区、按键与音频链路、调试速查
+- [docs/usage.md](docs/usage.md) — 原 README：细粒度的行为说明、配置对照表、踩坑与调门限记录
+- [tools/README.md](tools/README.md) — 设备侧一键安装 / keyd / 远程访问的做法
 
-```bash
-./build.sh                                   # 出 apk
-adb connect 203.0.113.10:12993            # 笔现在在外网（公网 adb）
-adb -s 203.0.113.10:12993 install -r app/veyra.apk
-./tools/install-device.sh                    # 幂等设备侧配置（kl / keyd / appops / home）
-gateway/deploy/install-hub.sh --port 8765    # 云 hub（systemd；打印 AGENT_TOKEN / PEN_TOKEN）
-# 每台 codex 机器（只出站）：**在要让 codex 改的仓库目录里**跑一行安装，运行文件从 hub 取并逐个校验 sha256；
-# 已装好的 codex 会被 --probe 探到并复用（不重复安装），agent 文件装到 codex 同目录，没有 --workdir 了
-cd /root/myrepo && curl -fsSL https://hub.example.com/install-agent.sh | \
-  bash -s -- --token <AGENT_TOKEN>
-#   AGENT_TOKEN：hub 机器上 `grep agent_token gateway/hub.config`；不给 --token 脚本会问
-#   装完机器进「待批准」：在笔的网页「Hub 机器」卡（或 hub 状态页）点「批准」即接入
-# Windows: iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile ia.ps1
-#          （计划任务 VeyraAgent：S4U + AtStartup 开机触发 + AtLogOn + 每 5 分钟兜底；
-#           守护脚本 agent-loop.cmd，日志 agent.log —— 关掉命令窗口也不会掉线）
-#          cd C:\repos\myrepo; .\ia.ps1 -Token <AGENT_TOKEN>
-gateway/deploy/install-agent.sh --hub <云hub>:8765 --token <AGENT_TOKEN>   # 有本地 checkout 时
-gateway/start.sh                             # 本机同时跑 hub+agent（本地联调，循环守护）
-# 联调（2080ti 不可达时用假服务）：gateway/restart.sh 会一起拉起 fake_asr/tts/ai
-# 笔上配置：浏览器打开 http://<笔 IP>:8080
-#   8080 会被 frpc 映射到公网（PassNAT），所以 Web 页里有“访问密码”（HTTP Basic，用户 veyra）
-#   ai_key/web_pass 只在带用户名+密码的请求里回明文，未鉴权一律 ********（防公网偷 key）
-#   页面上还能直接编辑笔上的 frpc 配置：见 tools/README.md 的“远程访问”一节
-```
+## 约定
 
-## 无 GPU 现场（当前）：一切经 OpenAI 兼容网关
-
-网关：`https://api.example.com/v1`（New API，OpenAI 兼容）。Web 页各字段怎么填：
-
-| 字段 | 值 | 说明 |
-|---|---|---|
-| AI 服务 / Key / 模型 | 网关 `/v1` + 令牌 + `qwen3.8-flash-next` | token **没有 deepseek-chat 权限**；实测可用的是这个 |
-| 流式 | 关闭 | 网关不吐 SSE：请求带 `stream:false`，整段返回（笔端早已内建非流式解析） |
-| ASR 服务 / 模式 / 模型 | 同一个 `/v1` + **OpenAI 兼容 HTTP** + `whisper-1` | 整段转写（说完才出字，无实时字幕）；实测 3.3 s 往返 |
-| TTS 服务 / 模式 / 模型 / 音色 | 同一个 `/v1` + **OpenAI 兼容 HTTP** + `tts-1` + `alloy` | `response_format=pcm`（24k 裸 PCM）逐句流式播；实测首段 1.4–3 s |
-| Codex Hub | `https://hub.example.com` + `Hub 令牌`（已部署）+ 选 `pve-codex` | 笔只连云 hub（443/TLS，复用泛域名证书）；codex 机器**反连**它；手机热点 fake-ip 会劫持 DNS → 配 `DNS 覆盖=hub.example.com=203.0.113.20`，见 docs/gateway-hub-agent.md |
-| Hub 机器 | 网页卡里单选切要驱动的 codex 机器；待批准的就地点「批准」 | 一个 hub 挂多台 codex（`/api/hub/agents`、`/api/hub/select`、`/api/hub/pin`）；笔屏第 3 页 chips 同效 |
-| 对话记录 | `GET /api/history` + 笔屏第 ② 页下滑抽屉 | **只是与 AI 助手的对话**（语音 / 网页），100 轮 |
-| Codex 会话历史 | 笔屏第 ③ 页中部（**长按**=归档/删除）、网页「Codex 会话」卡（`POST /api/codex/sessions`、`/api/codex/archive`、`/api/codex/delete`） | **读自己：那台机器上 codex 已有的会话列表**（`~/.codex/sessions`），点开看完整对话；**长的会话按窗口读**：打开直接停在**最新一段**（笔上自动滚到底），往上滑加载更早的，网页点「加载更早的 N 条」；标头写「已显示 1545-1604 / 共 1604 条」；点顶部机器 chip 同时切机器与切历史；归档/删除**真的落在那台机器的文件上**（归档移到 `archived_sessions/`，删除不可恢复） |
-| Codex 页操作 | 顶栏 `刷新`（最左）/ `返回`（最右，详情→列表→AI 页逐级退）；底栏一行四键 `停止` / `新会话` / `播报` / `发送` | **第 ③ 页长按 203 原地聆听**（不跳页）：说的话进底部草稿框，**点「发送」才交给 codex**；没有批准/拒绝键 —— 车队默认 `sandbox=danger-full-access` + `approval=never`，真出现审批说明那台机器没开完全访问，笔自动拒绝并提示去改它的 `~/.codex/config.toml` |
-
-- 第 ② 页顶部状态灯（ASR / TTS / AI / GW）后面是**实时电量** `xx%`：灯色即状态 —— 充电中蓝、≥40% 绿、20–39% 黄、<20% 红；读的是 sticky `ACTION_BATTERY_CHANGED`，注册当场就有第一个值，之后随电量/充电状态变化更新。
-- 语音端点与 AI **共用同一个令牌**（`ai_key`），不用单独配。
-- 语音两栏留空 = 功能自动关闭（长按 203/202 笔屏明确提示「未配置」，不再无响应）。
-- Web 页顶部「笔上对话」（`POST /api/chat`）：打字走完整管线（历史 + MCP + 笔屏同步 + 自动 TTS），
-  不方便按按键或没有麦克风时用它。
-
-## 回答显示 / 播报
-
-- **Web 页**（`AI 试问` 结果卡片）把回答按 **markdown** 渲染：标题、列表、表格、引用、行内码、链接；
-  **SVG 直接画出来** —— 正文里的内联 `<svg>` 和 ```` ```svg ```` 代码块都会被提成图片框（顺手剥掉
-  `<script>`、`on*=`、`javascript:`，其余 HTML 一律转义）。
-- **笔屏**走 `app/src/com/veyra/pen/Md.java` 的 `toHtml()` + `Html.fromHtml`（标题/粗斜体/列表/链接，
-  表格降级成 `a · b` 行）；TextView 光栅化不了 SVG，笔屏只显示占位说明，图在 Web 页看。
-  答案区可滚动，「历史 / 清空」按钮也修回可见（之前被 `MATCH_PARENT` 顶出屏幕）。
-- **播报文本先过 `Md.speakable()`**：`**`、`#`、表格线、代码块、SVG 不会被念出来，只念该念的话。
-- **试听**：TTS 行的「试听（笔上朗读）」和答案卡片里的「朗读（笔上）」走 `POST :8080/api/speak {text}`
-  （text 为空 = 重播上一条），隔着 frp 隧道就能确认笔上真的出声。
-  排查看 `logcat -s TtsEngine:V`：每句 `chunk#N done: … -> …ms`，收尾
-  `stream done: … fed N frames, played N (Ns)` —— **played == fed 才是真播完**；
-  出现 `BUFFER TIMEOUT` / `underrun` 就说明音轨在空转（根因与修法见
-  [docs/device-TS500.md](docs/device-TS500.md) 的“当前开发态”）。
-
-## 按键（203 = 菜单键）
-
-- **短按一下 203 = 直接说一句**：切到 AI 页并立刻开麦，说完停一下（`asr_vad_ms`，默认 900 ms）自动送 AI；
-  正在播报/正在生成时短按 = 打断（连 AI 的生成一起掐，不只是闭嘴）。
-- **长按 203 = 进入通话模式**，再长按 = 挂断。之后**不用按键**：说完一句（静音 `call_vad_ms`，默认 600 ms）
-  直接送 AI，回答边生成边播；通话中**短按 203 = 让它闭嘴**。设置里取消勾选 `通话模式` 就退回“按住说话、松手等静音”。
-
-- 麦克风常驻，但**不常驻推流**：`AsrLink.callFrame()` 本地分句，句子开了才上传，开句前发 `reset`、静音后发 `finish`。
-  一路推流会让 ASR 服务端对着房间噪声自己切句，实测刷出一串「嗯」，AI 就开始跟自己聊天。
-- **“直接开口打断”默认关闭**（`call_barge_ms=0`）：实测这支笔的麦克风在软件 AEC 之后仍然听见自己喇叭
-  1000-4300 的电平，跟人对它说话一样响 —— 能让人插话的门限也一定会让它自己掐断自己。安静环境想试就把
-  `call_barge_ms` 设成 600 左右，门限会跟着实测回声均值走（播报起播后 1 s 内不允许打断）。
-- 播报中/播报后 2.5 s 不开句，180 s 没人说话自动挂断；
-- **本地 VAD 一票否决**：自己没听见人说话（帧电平没过 `max(150, noiseFloor+120)`）时，服务端送来的
-  `final`/`partial` 一律丢弃（`dropped phantom final`）。实测静音房间 2.3 s 就能被服务端切出一句「嗯」，
-  接着就是一整轮 AI（含 MCP 记忆读取，20-30 s），笔上一直停在“正在思考…” —— 这就是“对话没反应/瞎答”的另一半原因。
-`POST :8080/api/call {on:"1"|"0"|"toggle"|"interrupt"}`
-  远程接听/挂断/打断。物理长按靠 keyd：它把 203 的整段按住镜像成带真实时间戳的 `KEYCODE_BACK`，
-  App 侧 500 ms 判定（`LONG_PRESS_MS`）才会触发。`input keyevent --long` 注入不出真长按
-  （该固件 down/up 只差 3 ms），要远程验证按键路径就注入带时长的：
-  `app_process64 -Djava.class.path=/data/local/tmp/veyra/veyra-keys.jar /system/bin com.veyra.keys.Inject 4 900`
-  （实测 `LONGPRESS fired pending=4` → `st_call=on`；`60 ms` 那次走的是短按打断，`st_call` 不变）。
-- 调门限用的实测量在 `/api/metrics`：`st_call`、`call_level`、`call_floor`、`call_threshold`。
-
-## AI 思考强度 / MCP 排错
-
-- **思考强度**（`ai_reasoning`）：Web 页 AI 卡片下拉，`跟随模型 / 无思考 / 极简 / 低 / 中 / 高 / 极高`；
-  `chat` 协议发 `reasoning_effort`、`responses` 协议发 `reasoning.effort`。实测“无思考”把
-  `reasoning_content` 压到 0，也不会再出现“只有思考、没有正文”。
-- **回答边收边显示**：`AiClient.readBody()` 逐行读 SSE，第一个 delta 就送进笔屏与 TTS（以前是 `body().string()`
-  全量缓冲，整段生成期间笔上一直停在“正在思考…”）。没有正文时思考行第二行显示当前阶段
-  （`准备 MCP 工具…` / `调用工具 X…` / `模型在推理…`），SSE 静默 90 s 直接报错，不会无限等。
-- **MCP 不再拖慢每一轮**：`tools/list` 目录缓存 10 分钟（改配置即失效）、目录单独短超时 + 12 s 总预算，
-  下发给模型的工具描述截到 300 字（mcphub 67 个工具 = 77 KB，光描述 35 KB 全要 prefill）。实测同一端点
-  无工具回答的**首字延迟 8.8 s → 0.9 s**，细节见 [docs/device-TS500.md](docs/device-TS500.md)。
-- **AI 试问**（`POST :8080/api/ask`，页面上的“AI 试问”输入框）：走真实 MCP，不带语音历史、
-  不写入对话历史、不 TTS 播报，返回正文 + 真正执行过的工具名 + 耗时。
-- 工具没被调用的排查顺序：`/api/test/mcp`（有没有目录）→ “AI 试问”（有没有 `tools`）→
-  `logcat -s AiClient:V` 里的 `round depth=… calls=…` 与 `tool <name> args=…`。
-
-- **设置页字段全空 ≠ 配置丢了**（2026-11-08 实测）：整个页面是一段内联 `<script>`，一个语法错就够
-  （那次的元凶是 `async async function callSet`，还有一处 `echoTest` 漏了 `async`）—— 浏览器在解析阶段
-  就抛错，`load()` 根本没跑，于是 ASR/TTS/AI/MCP 全空，看着像被清空了。`./build.sh` 现在会跑
-  `tools/js-check.py`（有 node 就 `node --check`），装机后远程自检：
-  `BASE=http://127.0.0.1:18080 node tools/web-smoke.mjs --live`（无头跑页面脚本 + 真实 `/api/config`，
-  打印 23 个字段的回填值和 MCP 行数）。
-  根因与踩坑记录见 [docs/device-TS500.md](docs/device-TS500.md) 的“当前开发态”一节。
-
+- **端点与令牌一律不预置**：ASR / TTS / AI / MCP / hub 全部由用户在 Web 页填写，代码里不放真地址
+- 车队默认 `sandbox=danger-full-access` + `approval=never`：笔上**没有批准/拒绝键**，
+  真收到 approval 帧说明那台机器的 codex 没开完全访问，笔自动拒绝并提示去改它的 `~/.codex/config.toml`
+- 密钥、令牌、公网 IP/域名不进仓库（提交前扫一遍 staged diff）
