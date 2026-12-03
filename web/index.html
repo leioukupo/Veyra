@@ -171,7 +171,7 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
   <div class="row"><label>Codex 会话<br><small>机器上已有</small></label>
     <button class="btn test" onclick="cxSessions()">读取该机器的历史会话</button>
     <span class="res" id="r_cxsess"></span>
-    <span class="tips">读的是那台机器上 codex 自己的会话记录（<code>~/.codex/sessions</code>），只读文件、不执行东西；点标题展开对话</span></div>
+    <span class="tips">读的是那台机器上 codex 自己的会话记录（<code>~/.codex/sessions</code> 加它的会话索引），标题与「已归档」跟面板一致；删除走 codex 自己的 <code>thread/delete</code>，机器上的聊天列表会同步消失</span></div>
   <div id="cxsess_out" class="hist"></div>
   <div class="row">
     <button class="btn ac" onclick="save()">保存配置</button>
@@ -659,7 +659,8 @@ async function cxSessions(){
   const list=Array.isArray(r.sessions)?r.sessions:[];
   if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.error||'失败');
     $('cxsess_out').innerHTML='';return}
-  el.className='res ok';el.textContent='✓ '+list.length+' 个会话';
+  el.className='res ok';el.textContent='✓ '+list.length+' 个会话'
+    +(r.pruned>0?('（顺带清理了 '+r.pruned+' 条打不开的失效条目）'):'');
   $('cxsess_out').innerHTML=list.map(x=>{
     const d=x.updated?new Date(x.updated*1000).toLocaleString():'';
     return '<div class="e"><span class="who">'+escH(d)+' · '+(x.turns||0)+' 轮 · '
@@ -677,6 +678,7 @@ async function cxOp(action,key){
   if(action==='delete'&&!confirm('在那台机器上删除这个 codex 会话文件？不可恢复。'))return;
   const r=await api('/api/codex/'+action,'POST',{key:key});
   toast(r.ok?(action==='archive'?'已归档':'已删除')
+             +(r.via==='codex'?'（codex 索引已同步）':'（仅删文件）')
              :('失败：'+(r.error||'机器没响应')));
   if(r.ok)cxSessions();
 }

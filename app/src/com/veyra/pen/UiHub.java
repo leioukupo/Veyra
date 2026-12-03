@@ -45,7 +45,7 @@ public final class UiHub {
          *  that dialed with the right token but still need approval */
         void onGwAgents(org.json.JSONArray agents, String routed, org.json.JSONArray pending);
         /** the routed machine's codex conversation list / one opened conversation */
-        void onGwSessions(org.json.JSONArray sessions);
+        void onGwSessions(org.json.JSONArray sessions, int ghosts, int pruned);
         void onGwSession(org.json.JSONObject session);
         /** archive / delete finished on the machine */
         void onGwSessionOp(org.json.JSONObject result);
@@ -151,8 +151,8 @@ public final class UiHub {
     public static void cmdGwReset()                { Cmd c = cmd; if (c != null) MAIN.post(c::gwReset); }
     public static void cmdGwReplay()               { Cmd c = cmd; if (c != null) MAIN.post(c::gwReplay); }
     public static void cmdGwSelect(String a)       { Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwSelect(a)); }
-    public static void fireGwSessions(org.json.JSONArray a) {
-        Sink x = sink; if (x != null) MAIN.post(() -> x.onGwSessions(a));
+    public static void fireGwSessions(org.json.JSONArray a, int ghosts, int pruned) {
+        Sink x = sink; if (x != null) MAIN.post(() -> x.onGwSessions(a, ghosts, pruned));
     }
     public static void fireGwSession(org.json.JSONObject o) {
         Sink x = sink; if (x != null) MAIN.post(() -> x.onGwSession(o));

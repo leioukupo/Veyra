@@ -460,12 +460,14 @@ public class CoreService extends android.app.Service {
                 UiHub.fireGwSessionOp(r);
                 answerSess(r.toString());
             }
-            @Override public void onSessions(org.json.JSONArray a) {
-                UiHub.fireGwSessions(a);
+            @Override public void onSessions(org.json.JSONArray a, int ghosts,
+                                             int pruned) {
+                UiHub.fireGwSessions(a, ghosts, pruned);
                 String json;
                 try {
                     json = new org.json.JSONObject().put("ok", true)
-                            .put("sessions", a).toString();
+                            .put("sessions", a)
+                            .put("ghosts", ghosts).put("pruned", pruned).toString();
                 } catch (Exception e) {
                     json = "{}";
                 }

@@ -111,9 +111,14 @@ class CodexAppServer:
         self.seq += 1
         return str(self.seq)
 
-    async def _rpc(self, method, params, timeout=30):
+    async def call(self, method, params, timeout=30):
+        """Strict RPC -> (result, error_message).
+
+        `_rpc` swallows failures, which is fine for a run but not for a session
+        delete: the pen has to say why codex refused.
+        """
         if self.proc is None:
-            return None
+            return None, "no app-server running"
         rid = self._next_id()
         fut = asyncio.get_event_loop().create_future()
         self.pending[rid] = fut
@@ -122,10 +127,14 @@ class CodexAppServer:
                 (json.dumps({"jsonrpc": "2.0", "id": rid,
                              "method": method, "params": params}) + "\n").encode())
             await self.proc.stdin.drain()
-            return await asyncio.wait_for(fut, timeout)
-        except Exception:
+            return await asyncio.wait_for(fut, timeout), None
+        except Exception as e:
             self.pending.pop(rid, None)
-            return None
+            return None, str(e) or repr(e)
+
+    async def _rpc(self, method, params, timeout=30):
+        res, _err = await self.call(method, params, timeout)
+        return res
 
     def _server_request(self, msg):
         method = msg.get("method", "")

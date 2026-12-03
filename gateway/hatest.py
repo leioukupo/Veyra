@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -116,9 +117,21 @@ def hub_token(port):
     raise SystemExit("no token in hub-%d.json" % port)
 
 
+DAY = os.path.join("sessions", "2026", "12", "02")
+GHOST_ID = "dddd0004-0000-0000-0000-000000000004"
+IDX_TITLE = "面板里的标题（索引优先）"
+FILE_ONLY = "只有会话文件里有的一句话"
+SIBLING = "同线程里还存在的那个会话文件"
+
+
 def mk_sessions(home):
-    """Two codex rollout journals in the real layout: sessions/YYYY/MM/DD/rollout-*.jsonl"""
-    day = os.path.join(home, "sessions", "2026", "12", "02")
+    """Three codex rollout journals in the real layout (sessions/YYYY/MM/DD/
+    rollout-*.jsonl) **plus codex's own thread index** (`state_5.sqlite.threads`) --
+    the index is what that machine's Codex panel lists, and a row whose journal is
+    gone is an untitled ghost that opens nowhere. One journal deliberately has a
+    different title in the index, and one index row is such a ghost.
+    """
+    day = os.path.join(home, DAY)
     os.makedirs(day, exist_ok=True)
 
     def one(tid, stamp, user, reply, calls=1):
@@ -141,11 +154,52 @@ def mk_sessions(home):
                            "content": [{"type": "output_text", "text": reply}]}})
         return path
 
-    one("aaaa0001-0000-0000-0000-000000000001", "2026-12-02T10-00-00",
-        "把 README 加一节 Hub 部署", "已经加好了")
-    one("bbbb0002-0000-0000-0000-000000000002", "2026-12-02T11-00-00",
-        "修 hub 的批准流程", "修好了", calls=3)
+    now = int(time.time())
+    p1 = one("aaaa0001-0000-0000-0000-000000000001", "2026-12-02T10-00-00",
+             "把 README 加一节 Hub 部署", "已经加好了")
+    p2 = one("bbbb0002-0000-0000-0000-000000000002", "2026-12-02T11-00-00",
+             "修 hub 的批准流程", "修好了", calls=3)
+    p3 = one("cccc0003-0000-0000-0000-000000000003", "2026-12-02T12-00-00",
+             FILE_ONLY, "嗯", calls=0)
+    # the ghost's own row points at a missing file, but the same thread still has
+    # a readable journal under another name -- cleaning the row must not eat it
+    p4 = one(GHOST_ID, "2026-12-02T13-00-00", SIBLING, "还在", calls=0)
+    con = sqlite3.connect(os.path.join(home, "state_5.sqlite"))
+    con.execute("create table threads(id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL,"
+                " created_at INTEGER, updated_at INTEGER, source TEXT,"
+                " model_provider TEXT, cwd TEXT, title TEXT, sandbox_policy TEXT,"
+                " approval_mode TEXT, archived INTEGER DEFAULT 0,"
+                " first_user_message TEXT DEFAULT '', preview TEXT DEFAULT '',"
+                " name TEXT DEFAULT '', history_mode TEXT DEFAULT 'paginated')")
+    for tid, path, title in (("aaaa0001-0000-0000-0000-000000000001", p1,
+                              "把 README 加一节 Hub 部署"),
+                             ("bbbb0002-0000-0000-0000-000000000002", p2,
+                              "修 hub 的批准流程"),
+                             ("cccc0003-0000-0000-0000-000000000003", p3, IDX_TITLE)):
+        con.execute("insert into threads(id,rollout_path,created_at,updated_at,source,"
+                    "model_provider,cwd,title,sandbox_policy,approval_mode,preview)"
+                    " values(?,?,?,?,?,?,?,?,?,?,?)",
+                    (tid, path, now - 7200, now - 600, "test", "apigateway", TMP,
+                     title, "{}", "never", title))
+    # a ghost: the index still lists it, the journal is gone
+    con.execute("insert into threads(id,rollout_path,created_at,updated_at,source,"
+                "model_provider,cwd,title,sandbox_policy,approval_mode,preview)"
+                " values(?,?,?,?,?,?,?,?,?,?,?)",
+                (GHOST_ID, os.path.join(home, DAY, "rollout-2026-12-01T09-00-00-%s"
+                                        ".jsonl" % GHOST_ID), now - 90000, now - 86400,
+                 "test", "apigateway", TMP, "早就没了的那次对话", "{}", "never",
+                 "早就没了的那次对话"))
+    con.commit()
+    con.close()
     return home
+
+
+def index_ids(home):
+    con = sqlite3.connect(os.path.join(home, "state_5.sqlite"))
+    try:
+        return {r[0] for r in con.execute("select id from threads")}
+    finally:
+        con.close()
 
 
 def mk_agent(port, name, token=None, hub_port=None, env=None, local=False, **over):
@@ -266,10 +320,12 @@ class Pen:
     async def send(self, **o):
         await self.ws.send(json.dumps(o, ensure_ascii=False))
 
-    async def hi(self):
+    async def hi(self, agent=None):
         o = {"type": "hello"}
         if self.token:
             o["token"] = self.token
+        if agent:
+            o["agent"] = agent
         await self.send(**o)
 
     def find(self, t, **match):
@@ -459,9 +515,26 @@ async def run():
 
         # ---- routed run (pin a test agent, then drive it)
         await use(pen, "alpha")
+        home0 = os.path.join(TMP, "codexhome")
+        files_before = sorted(os.listdir(os.path.join(home0, DAY)))
         await pen.send(type="sessions", limit=10)
         got = await pen.expect("sessions", timeout=15)
         rows = got.get("sessions") or []
+        check("列表标题用 codex 索引里的名字（和那台机器的聊天面板一致），不是自己编的",
+              any(r.get("title") == IDX_TITLE for r in rows)
+              and not any(r.get("title") == FILE_ONLY for r in rows),
+              [r.get("title") for r in rows][:4])
+        check("索引里指向已删文件的失效条目会被发现并清掉（面板不再留空聊天）",
+              got.get("ghosts", 0) >= 1 and got.get("pruned", 0) >= 1
+              and GHOST_ID not in index_ids(home0),
+              (got.get("ghosts"), got.get("pruned"), len(index_ids(home0))))
+        # the repair is index-only: codex's own thread/delete would also have
+        # removed every other rollout of that thread, which is not what a stale
+        # pointer justifies
+        check("清理失效条目只动索引，一个会话文件都不碰",
+              sorted(os.listdir(os.path.join(home0, DAY))) == files_before
+              and any(r.get("title") == SIBLING for r in rows),
+              [r.get("title") for r in rows][:5])
         check("the agent reports the codex conversations already on the machine",
               {r.get("title") for r in rows} >= {"把 README 加一节 Hub 部署",
                                                "修 hub 的批准流程"},
@@ -551,6 +624,11 @@ async def run():
         check("delete removes the file on the machine",
               gone.get("ok") is True and not os.path.exists(archived_file),
               str(gone)[:90])
+        # this is the whole point: a journal removed on its own leaves codex's index
+        # row behind, and the panel then lists an untitled chat that will not open
+        check("delete 也把 codex 索引里的行一起删掉（不留打不开的幽灵聊天）",
+              "aaaa0001-0000-0000-0000-000000000001" not in index_ids(home),
+              sorted(x[:8] for x in index_ids(home)))
         pen.ev.clear()          # expect() scans every frame it has seen
         await pen.send(type="sessions", limit=20)
         left = [r for r in (await pen.expect("sessions", timeout=15))["sessions"]
@@ -562,6 +640,20 @@ async def run():
         check("an unknown session says so instead of returning nothing",
               "no such codex session" in (miss.get("message") or ""),
               miss.get("message"))
+        # A pen that named a machine which is not online must be told so in the
+        # failure, not quietly handed to another box: that is how an archive or
+        # delete "did nothing" to the conversation on screen -- it ran elsewhere.
+        await pen.hi(agent="no-such-box")
+        n_err = pen.count_of("error")
+        n_ses = pen.count_of("sessions")
+        await pen.send(type="sessions", limit=5)
+        lost = await pen.expect_next("error", n_err, timeout=10)
+        await asyncio.sleep(0.4)      # nobody should have answered the request
+        check("点名的机器离线时明确报错，不会悄悄换一台执行（删除不会落到别的机器）",
+              "no-such-box" in (lost.get("message") or "")
+              and pen.count_of("sessions") == n_ses,
+              lost.get("message"))
+        await use(pen, "alpha")
         await pen.send(type="run", text="第一问：你好")
         fin = await pen.expect("final", agent="alpha", timeout=25)
         kinds = {e.get("kind") for e in pen.ev if e.get("type") == "chunk"}

@@ -110,6 +110,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
      * newest part -- and scrolling up prepends earlier ones.
      */
     private String cxSessionKey = "";
+    private String cxError = "";
     private int cxFrom = 0, cxTo = 0, cxTotal = 0;
     private boolean cxMoreBefore = false, cxMoreAfter = false, cxBusy = false;
     private static final int CX_WINDOW = 60;
@@ -1195,6 +1196,18 @@ public class MainActivity extends Activity implements UiHub.Sink {
     public void onGwError(String message) {
         codexOut.append("!! ").append(message).append("\n");
         renderCodexOutput();
+        // A failed open must not leave the conversation page stuck on "打开中…":
+        // the request answered with an error, so nothing else will ever clear it.
+        if (cxBusy && !cxSessionKey.isEmpty()) {
+            cxBusy = false;
+            cxError = message == null ? "" : message;
+            cxSession = new org.json.JSONObject();
+            cxFrom = cxTo = cxTotal = 0;
+            cxMoreBefore = cxMoreAfter = false;
+            cxView = "detail";
+            applyCxView();
+            renderCodexHist();
+        }
     }
 
     private void renderCodexOutput() {
@@ -1215,8 +1228,10 @@ public class MainActivity extends Activity implements UiHub.Sink {
     }
 
     @Override
-    public void onGwSessions(org.json.JSONArray sessions) {
+    public void onGwSessions(org.json.JSONArray sessions, int ghosts, int pruned) {
         cxSessions = sessions;
+        if (pruned > 0)
+            setCxState("已清理 " + pruned + " 条失效会话（记录文件已不在，面板里打不开的那种）");
         if ("detail".equals(cxView)) return;      // do not yank an open conversation
         cxView = "list";
         applyCxView();
@@ -1278,6 +1293,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         // displayed here (that is how one answer ended up half old, half new).
         if (cxSessionKey.isEmpty() || !cxBusy) return;
         cxBusy = false;
+        cxError = "";
         if (session == null || session.length() == 0) {
             cxSession = session == null ? new org.json.JSONObject() : session;
             cxFrom = cxTo = cxTotal = 0;
@@ -1455,6 +1471,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         cxSessions = null;
         cxSession = null;
         cxSessionKey = "";
+        cxError = "";
         cxFrom = cxTo = cxTotal = 0;
         cxMoreBefore = cxMoreAfter = false; cxBusy = false;
         if (!"stream".equals(cxView)) cxView = "list";
@@ -1478,6 +1495,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         if ("detail".equals(cxView) || "stream".equals(cxView)) {
             cxSession = null;
             cxSessionKey = "";
+            cxError = "";
             cxFrom = cxTo = cxTotal = 0;
             cxMoreBefore = cxMoreAfter = false; cxBusy = false;
             cxView = "list";
@@ -1527,7 +1545,8 @@ public class MainActivity extends Activity implements UiHub.Sink {
                 return;
             }
             if (cxSession.length() == 0) {
-                    cxHistList.addView(tv("读不到这个会话", 12, DIM, null), lp);
+                cxHistList.addView(tv("读不到这个会话"
+                        + (cxError.isEmpty() ? "" : "：" + cxError), 12, DIM, null), lp);
                 return;
             }
             cxHistList.addView(tv(cxSession.optString("cwd") + " · "
@@ -1607,6 +1626,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
                 cxView = "detail";
                 cxSession = null;
                 cxSessionKey = key;
+                cxError = "";
                 cxFrom = cxTo = cxTotal = 0;
                 cxMoreBefore = cxMoreAfter = false; cxBusy = true;
                 applyCxView();

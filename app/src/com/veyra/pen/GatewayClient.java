@@ -43,8 +43,11 @@ public class GatewayClient {
          *  it routes us to, and machines waiting for approval */
                         void onAgents(org.json.JSONArray agents, String routed,
                                       org.json.JSONArray pending);
-        /** codex conversations already recorded on the machine this pen drives */
-                        void onSessions(org.json.JSONArray sessions);
+        /** codex conversations already recorded on the machine this pen drives.
+         *  ghosts/pruned count codex index rows whose journal was already gone --
+         *  the untitled chats the machine's own Codex panel could not open. */
+                        void onSessions(org.json.JSONArray sessions,
+                                        int ghosts, int pruned);
         /** one of those conversations, opened: {id,title,cwd,messages:[{role,text,ts}]} */
                         void onSession(org.json.JSONObject session);
         /** the machine's answer to archive / delete: {op,key,ok,error,path} */
@@ -462,8 +465,10 @@ public class GatewayClient {
                     main.post(() -> cb.onFinal(t));
                 } else if (type.equals("sessions")) {
                     final JSONArray list = o.optJSONArray("sessions");
+                    final int ghosts = o.optInt("ghosts"), pruned = o.optInt("pruned");
                     Metrics.get().setCodexSessions(list == null ? 0 : list.length());
-                    main.post(() -> cb.onSessions(list == null ? new JSONArray() : list));
+                    main.post(() -> cb.onSessions(list == null ? new JSONArray() : list,
+                            ghosts, pruned));
                 } else if (type.equals("session")) {
                     final JSONObject ses = o.optJSONObject("session");
                     main.post(() -> cb.onSession(ses == null ? new JSONObject() : ses));

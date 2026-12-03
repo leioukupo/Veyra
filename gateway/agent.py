@@ -331,6 +331,7 @@ class Agent:
         self.name = self.name or self.agent_id[:8]
         self.codex = None
         self.mode = None
+        self._op_lock = None      # one transient app-server at a time
         self.version = "unknown"
         self.busy = False
         self.ws = None
@@ -448,6 +449,61 @@ class Agent:
             return True, None
         return False, "unknown command %r" % t
 
+    async def codex_thread_op(self, method, tid):
+        """Let codex archive/delete one of its own threads.
+
+        codex keeps an index (`state_*.sqlite.threads`) plus a history store, and
+        the journal file is what `thread/read` replays. Removing only the file --
+        what this used to do -- leaves an indexed thread with no journal, which the
+        Codex panel then lists as an untitled "new chat" that fails to open.
+        thread/delete and thread/archive keep file, index and history in step.
+
+        Uses the agent's long-lived app-server when one is up; otherwise a
+        transient one, so an exec-mode agent still does the right thing.
+        """
+        if not tid:
+            return False, "no thread id for that key"
+        live = (isinstance(self.codex, codex_core.CodexAppServer)
+                and self.codex.proc is not None)
+        if live:
+            _res, err = await self.codex.call(method, {"threadId": tid}, timeout=20)
+            if err is None and method == "thread/delete" \
+                    and tid == self.codex.thread_id:
+                self.codex.new_thread_next = True   # never append to a deleted thread
+                log("agent", "that was our live thread; the next run starts a new one")
+            return (err is None), (err or "")
+        if self._op_lock is None:
+            self._op_lock = asyncio.Lock()
+        async with self._op_lock:
+            srv = codex_core.CodexAppServer(lambda e: None)
+            try:
+                if not await srv.start():
+                    return False, "app-server unavailable"
+                _res, err = await srv.call(method, {"threadId": tid}, timeout=20)
+                return (err is None), (err or "")
+            except Exception as e:
+                return False, repr(e)
+            finally:
+                await srv.stop()
+
+    async def prune_ghosts(self, ghosts):
+        """Drop codex index rows whose journal is already gone (untitled ghosts).
+
+        Index only -- never codex's thread/delete. That call is broader than the
+        row: it also removes every other rollout that belongs to the thread, and a
+        ghost is by definition only a broken *pointer*, so the sibling journals
+        (still readable here) would be collateral damage. Nothing on disk moves.
+        """
+        import codex_sessions as cs
+        if not ghosts:
+            return 0
+        done = await asyncio.get_event_loop().run_in_executor(
+            None, cs.index_remove, self.cfg,
+            [g.get("id") or "" for g in ghosts])
+        if done:
+            log("agent", "pruned", done, "ghost codex index row(s) (no files touched)")
+        return done or 0
+
     async def serve_sessions(self, kind, m):
         """List / read the codex conversations already recorded on this machine."""
         try:
@@ -457,30 +513,67 @@ class Agent:
                 rows = await loop.run_in_executor(
                     None, cs.list_sessions, self.cfg, m.get("limit") or 30,
                     m.get("workdir") or "")
+                ghosts = await loop.run_in_executor(None, cs.stale_rows, self.cfg)
+                pruned = await self.prune_ghosts(ghosts) if ghosts else 0
                 log("agent", "sessions:", len(rows), "under",
-                    ",".join(cs.sessions_root(self.cfg)))
+                    ",".join(cs.sessions_root(self.cfg)),
+                    ("(pruned %d ghost)" % pruned) if pruned else "")
                 await self.emit({"type": "sessions", "sessions": rows,
                                  "rid": m.get("id"),
-                                 "roots": cs.sessions_root(self.cfg)})
+                                 "roots": cs.sessions_root(self.cfg),
+                                 "ghosts": len(ghosts), "pruned": pruned})
             elif kind == "session_archive_req":
-                res = await loop.run_in_executor(None, cs.archive_session,
-                                                 self.cfg, m.get("key") or "")
+                key = m.get("key") or ""
+                tid = await loop.run_in_executor(None, cs.thread_id_for,
+                                                 self.cfg, key)
+                ok, why = await self.codex_thread_op("thread/archive", tid)
+                via = "codex"
+                if ok and not await loop.run_in_executor(
+                        None, cs.index_is_archived, self.cfg, tid):
+                    ok = False          # it answered, but nothing actually moved
+                if not ok:
+                    res = await loop.run_in_executor(None, cs.archive_session,
+                                                     self.cfg, key)
+                    ok, via = bool(res.get("ok")), "file"
+                    why = res.get("error") or ""
                 await self.emit({"type": "session_op", "op": "archive",
-                                 "key": m.get("key"), "rid": m.get("id"),
-                                 "ok": bool(res.get("ok")),
-                                 "error": res.get("error") or "",
-                                 "path": res.get("path") or ""})
-                log("agent", "archive session", str(m.get("key"))[-24:],
-                    "ok" if res.get("ok") else res.get("error"))
+                                 "key": key, "rid": m.get("id"),
+                                 "ok": ok, "error": why, "via": via,
+                                 "id": tid or ""})
+                log("agent", "archive session", str(key)[-24:],
+                    "ok via " + via if ok else "failed: " + why)
             elif kind == "session_del_req":
-                res = await loop.run_in_executor(None, cs.delete_session,
-                                                 self.cfg, m.get("key") or "")
+                key = m.get("key") or ""
+                tid = await loop.run_in_executor(None, cs.thread_id_for,
+                                                 self.cfg, key)
+                ok, why = await self.codex_thread_op("thread/delete", tid)
+                via = "codex"
+                if ok:
+                    # codex owns the index, but not every build drops the row, and
+                    # this key may be a journal of the same thread it never needed:
+                    # sweep both, otherwise the panel keeps an untitled ghost.
+                    def sweep():
+                        left = cs.journal_path(self.cfg, key)
+                        if left:
+                            try:
+                                os.remove(left)
+                            except Exception as e:
+                                log("agent", "journal sweep failed:", repr(e))
+                        if cs.index_has(self.cfg, tid):
+                            cs.index_remove(self.cfg, [tid])
+                    await loop.run_in_executor(None, sweep)
+                if not ok:
+                    res = await loop.run_in_executor(None, cs.delete_session,
+                                                     self.cfg, key)
+                    ok, via = bool(res.get("ok")), "file"
+                    why = res.get("error") or ""
+                    tid = tid or res.get("id") or ""
                 await self.emit({"type": "session_op", "op": "delete",
-                                 "key": m.get("key"), "rid": m.get("id"),
-                                 "ok": bool(res.get("ok")),
-                                 "error": res.get("error") or ""})
-                log("agent", "delete session", str(m.get("key"))[-24:],
-                    "ok" if res.get("ok") else res.get("error"))
+                                 "key": key, "rid": m.get("id"),
+                                 "ok": ok, "error": why, "via": via,
+                                 "id": tid or ""})
+                log("agent", "delete session", str(key)[-24:],
+                    "ok via " + via if ok else "failed: " + why)
             else:
                 d = await loop.run_in_executor(
                     None, cs.session_detail, self.cfg,

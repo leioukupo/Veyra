@@ -45,7 +45,7 @@ hub→agent 的请求带 id 并有超时（beszel 的 request manager）、hub �
 | `hub.config` / `agent.config` | 两侧配置 |
 | `hub_state.json` | hub 的持久状态：agent_token、已钉定的 agent、最后已知信息 |
 | `deploy/install-hub.sh` `install-agent.sh` `install-agent.ps1` `agent.config.template` `*.service` `Dockerfile` `docker-compose.yml` `nginx-hub.conf`、`../.dockerignore` | 云/机器部署件（agent 脚本也从 hub 的 `/install-agent.*` 下发） |
-| `hatest.py` `selftest.py` `fake_codex.py` | 验收（假 codex，65 项）与真机烟测 |
+| `hatest.py` `selftest.py` `fake_codex.py` | 验收（假 codex，75 项）与真机烟测 |
 | `gw.py` | 旧单进程形态（保留作回退，已改为复用 `codex_core`） |
 
 ## 3. 协议
@@ -177,7 +177,7 @@ docker compose stop && <清 hub_state.json> && docker compose up -d   # 改注�
 ```bash
 # 生产 hub 钉死了 agent 名单（allow_new_agents=0），云端只跑「笔侧」冒烟集：
 cd gateway && ./hatest.py --hub-url wss://hub.example.com --agent-token <AGENT_TOKEN> --pen-token <PEN_TOKEN> --smoke   # 10/10
-./hatest.py                            # 本机全套（自建 hub + 2 个测试 agent）  65/65
+./hatest.py                            # 本机全套（自建 hub + 2 个测试 agent）  75/75
 ./selftest.py --url wss://hub.example.com/ --token <PEN_TOKEN> "只用两个字回答：收到"
 ```
 
@@ -309,7 +309,7 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 ## 5. 验收
 
 ```bash
-cd gateway && ./hatest.py          # 65 项，假 codex，不碰真模型：见下
+cd gateway && ./hatest.py          # 75 项，假 codex，不碰真模型：见下
 ./selftest.py "只用两个字回答：收到"  # 对真 hub+agent+codex 跑一次真回合
 ```
 
@@ -321,7 +321,7 @@ run→thought/tool/message chunk→final、`select` 换机器、busy 拒绝、st
 wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agent 安装包端点
 （manifest / 逐文件 sha256 / 生成的 `agent.config` 不含 token / `hub.config` 404 / 路径穿越 404 /
 两个安装脚本可下载 + bundle 里带 systemd 单元 + 两份安装脚本都自带「服务它的那个 hub 地址」），
-  云端 `--smoke` 再验一遍 TLS 下的同一批端点。历史会话也在内：造两个真实布局的 rollout 文件 → 笔发 `sessions` 拿到列表、发 `session` 拿到消息顺序、不存在的 id 要报错；再发 `session_archive` 验证文件**真的被移进** `archived_sessions/`（归档后仍列出且带 `archived:true`）、`../..` 之类的 key 被拒、`session_del` 后文件与列表条目都消失。
+  云端 `--smoke` 再验一遍 TLS 下的同一批端点。历史会话也在内：造三个真实布局的 rollout 文件，**外加 codex 自己的会话索引 `state_5.sqlite`** → 笔发 `sessions` 拿到列表（标题取索引里的名字，与那台机器 Codex 面板一致）、发 `session` 拿到消息顺序、不存在的 id 要报错；再发 `session_archive` 验证文件**真的被移进** `archived_sessions/`（归档后仍列出且带 `archived:true`，索引行跟着改指向新路径）、`../..` 之类的 key 被拒、`session_del` 后文件与列表条目都消失**并且索引行也一起删掉**（不留打不开的空聊天）；索引里指向已删文件的失效条目会被拉列表时顺带清掉，但**清理只动索引、一个会话文件都不碰**（同线程还存在的兄弟 journal 必须留着）；笔点名了一台离线机器时命令要明确报错，而不是悄悄换一台执行。
 
 ## 6. 排查
 
@@ -339,7 +339,9 @@ wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agen
 | hub 状态页上在线机器没有「移除」入口、点动作整页跳走 | 旧版离线行才有操作列（在线行是空的），链接是裸 `<a href="/api/unpin?...">` 不带 token、点了就把状态页换成一段 JSON。现在三条动作都在页里 fetch 完重绘，在线行也给「移出名单（会立刻踢下线）」，机器名/workdir 走 `esc()` |
 | Windows 桌面上每隔几分钟闪一个黑色命令行窗口（或窗口一直挂着） | 那是 VeyraAgent 任务本身：注册成**交互任务**时，动作 `cmd.exe /c agent-loop.cmd` 一定带控制台窗口，5 分钟重复触发就再弹一个。现在动作换成 `wscript.exe //B agent-hidden.vbs`（window style 0，无控制台）+ VBS 里的单实例守卫（launcher 立刻退出，否则每次重复都会再起一个 agent，两条同 `agent.id` 连接会让 hub 来回换路由）。旧残留直接清：`\.\install-agent.ps1 -Uninstall`，或 `Stop-ScheduledTask VeyraAgent` + `Unregister-ScheduledTask VeyraAgent -Confirm:$false`，再把 `cmd.exe`(`*agent-loop.cmd*`) / `wscript.exe`(`*agent-hidden.vbs*`) / `python.exe`(`*agent.py*`) 三类进程杀掉——**只杀 python 会被 loop 立刻拉回来** |
 | Windows 一行安装报 `New-ScheduledTaskTrigger: 找不到与参数名称 'AtBoot' 匹配的参数`，或 `Register-ScheduledTask: 找不到与参数名称 'LogonType' 匹配的参数`，之后任务没注册、机器还是要手动开着窗口跑 | 两个参数名都不存在：开机触发器是 **`New-ScheduledTaskTrigger -AtStartup`**（没有 `-AtBoot`），登录类型挂在 **`New-ScheduledTaskPrincipal -LogonType S4U`** 上并用 `-Principal` 交给 `Register-ScheduledTask`（该 cmdlet 只有 `-User`/`-Password`，没有 `-LogonType`）。两处都包在 try 里并带降级路径，注册后还会检查是否真有 agent 进程，没有就自动改回交互任务。**重跑一行安装**即可（先 `cd` 到要改的仓库目录） |
-| 归档/删除点了没动静 | 走的是 `session_op` 回执：笔上会 Toast、agent 日志打 `archive/delete session <key> ok`。归档只是移到 `archived_sessions/`（列表里排到最后并标 `已归档`），删除是 `os.remove`，**不可恢复** |
+| 归档/删除点了没动静 | 走的是 `session_op` 回执：笔上会 Toast、agent 日志打 `archive/delete session <key> ok via codex`（`via:file` 表示那台没起 app-server 或 codex 太旧，退回文件操作 + 手工修索引）。归档是 codex 的 `thread/archive`（移到 `archived_sessions/`，列表里排到最后并标 `已归档`），删除是 `thread/delete`，**不可恢复** |
+| 在笔上删了会话，机器上的 Codex 面板里它变成「新聊天」，点开读不出来 | 2026-12-03 之前删除只是 `os.remove` 那个 `.jsonl`，而 codex 另有一份索引 `~/.codex/state_<n>.sqlite`（表 `threads`）——**面板列的就是它**。文件没了、行还在：条目留在列表里、标题取不到就成了「新聊天」，`thread/read` 直接回 `invalid paginated history lineage … missing source rollout`，就是「打不开」。**现在删除走 codex 自己的 `thread/delete`**（文件、索引行、`thread_history_<n>.sqlite` 里的 turn/item 一起清），归档走 `thread/archive`；`codex_sessions.list_sessions()` 也先读索引（标题/已归档与面板一致，且不用重扫 20 MB journal）。历史残留由 `stale_rows()` 在每次拉列表时清掉，**只删索引行、不碰文件**（`thread/delete` 会连该线程其余 journal 一起删，用在自动修复上过头了）。**实测**：`hatest.py` 75/75；真机造一条会话 → 笔上长按 → 删除 → 确认 → agent 日志 `delete session … ok via codex`、journal 与索引行都消失、`ghosts 0`、笔上列表少一条、面板不再留空聊天 |
+| 删/归档「没作用」，其实是落在另一台机器上 | 笔点名机器后（hello/select 带 `agent`）hub 会**记住这台**（`PenLink.want`）；那台离线时明确回「机器 X 当前离线（不会悄悄换一台执行）」，不再 `pick()` 抓一台顶替。之前 hub 重启 / agent 重连的窗口里路由会静默换机器，看起来就是「点了删除，那台什么都没变」 |
 | Codex 页会话列表是空的 | 列表来自那台机器的 `~/.codex/sessions`（可用 `$CODEX_HOME` 或 agent.config 的 `codex_home` 改位置）；没这个目录就是真没有记录。agent 日志会打 `sessions: N under <路径>` |
 | 新机器装完不上线，agent 日志反复 `not approved yet` | 正常：它在「待批准」队列里，去 hub 页或笔的「Hub 机器」卡点批准；机器每 12 s 重试一次 |
 

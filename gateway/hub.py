@@ -244,6 +244,7 @@ class PenLink:
         self.ws = ws
         self.addr = addr
         self.route = None            # agent_id this pen is talking to
+        self.want = ""               # machine the pen asked to drive (by name)
         self.hello_done = False
         self.last_seen = time.time()
 
@@ -322,6 +323,31 @@ class Hub:
             return None
         free = [lk for lk in live if not lk.meta.get("busy")]
         return (free or live)[0]
+
+    def target(self, p):
+        """Which agent a pen command goes to -- and never a different one.
+
+        A pen names the machine it is showing (hello/select). If that box is
+        offline the command must fail by name: silently driving another machine
+        is how an archive/delete "did nothing" to the conversation on screen --
+        it happened somewhere else.
+        """
+        if p.route and p.route in self.agents:
+            return self.agents[p.route]
+        if p.want:
+            lk = self.pick(p.want)
+            p.route = lk.agent_id if lk else None
+            return lk
+        lk = self.pick()
+        p.route = lk.agent_id if lk else None
+        return lk
+
+    def no_target(self, p):
+        """The message a pen gets when there is nobody to serve it."""
+        if p.want:
+            return "机器 %s 当前离线（不会悄悄换一台执行）" % p.want
+        return ("no codex agent online" if not self.agents
+                else "selected agent went away")
 
     # ---------------- agents
 
@@ -506,8 +532,8 @@ class Hub:
                       % ((lk.name if lk else agent_id[:8]),
                          str(e.get("message"))[:120]), "warn")
         for p in list(self.pens):
-            if p.route == agent_id or (p.route is None and lk is not None
-                                       and self.pick() is lk):
+            if p.route == agent_id or (p.route is None and not p.want
+                                       and lk is not None and self.pick() is lk):
                 asyncio.ensure_future(p.send(e))
 
     async def handle_pen(self, ws, path):
@@ -546,7 +572,8 @@ class Hub:
                     pass
                 return
             want = m.get("agent") or m.get("agent_id") or ""
-            lk = self.pick(str(want))
+            p.want = str(want)
+            lk = self.pick(p.want)
             p.route = lk.agent_id if lk else None
             p.hello_done = True
             await p.send({"type": "hello_ok",
@@ -560,18 +587,15 @@ class Hub:
             return
         if not p.hello_done:
             p.hello_done = True      # legacy pens skip hello bookkeeping
-        lk = self.agents.get(p.route) if p.route else self.pick()
+        lk = self.target(p)
         if lk is None and t in ("run", "approve", "deny", "stop", "reset"):
-            await p.send({"type": "error",
-                          "message": "no codex agent online"
-                                     if not self.agents else
-                                     "selected agent went away"})
+            await p.send({"type": "error", "message": self.no_target(p)})
             return
 
         if t in ("sessions", "session", "session_archive", "session_del"):
-            lk = self.agents.get(p.route) if p.route else self.pick()
+            lk = self.target(p)
             if lk is None:
-                await p.send({"type": "error", "message": "no codex agent online"})
+                await p.send({"type": "error", "message": self.no_target(p)})
                 return
             p.route = lk.agent_id
             if t == "sessions":
@@ -604,6 +628,7 @@ class Hub:
                 await p.send({"type": "error", "message": "no such agent"})
                 return
             p.route = nxt.agent_id
+            p.want = nxt.name
             await p.send({"type": "state", "s": "idle", "agent": nxt.name})
             self.note("pen → agent %s" % nxt.name)
             return
