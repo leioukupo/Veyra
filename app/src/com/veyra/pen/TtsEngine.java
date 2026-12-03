@@ -597,7 +597,6 @@ public class TtsEngine {
         main.post(() -> cb.onAmplitude(0));
     }
 
-    /** Blocking write: the AudioTrack buffer paces the network feed for us. */
     /**
      * Keep the track published (and underrun-free) while the next take is coming. Only
      * while the player loop is NOT running: the player pads the track itself when it has
@@ -632,6 +631,7 @@ public class TtsEngine {
         }
     }
 
+    /** Blocking write: the AudioTrack buffer paces the network feed for us. */
     private void writePcm(byte[] b) {
         try {
             if (!trackOn) ensureTrack();
