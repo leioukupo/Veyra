@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.log
 *.id
+*.pid
 hub.config
 agent.config
 gw.config

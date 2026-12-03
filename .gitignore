@@ -6,6 +6,7 @@ app/veyra.apk
 gateway/*.log
 gateway/hub_state.json
 gateway/agent.id
+gateway/agent.pid
 gateway/fake_*.log
 tmp/
 __pycache__/

@@ -14,6 +14,7 @@ fresh nonce from the hub -- the token itself is never put on the wire.
 """
 import argparse
 import asyncio
+import atexit
 import json
 import os
 import platform
@@ -36,6 +37,7 @@ DEFAULTS = {
     "token": "",                     # hub's pairing token (see hub_state.json)
     "name": "",                      # label shown on the pen / hub page
     "id_file": "agent.id",
+    "pid_file": "",                   # single-instance lock; "" = <config dir>/agent.pid
     "workdir": "/root/Veyra",
     "codex_bin": "/root/.vscode-server/extensions/openai.chatgpt-26.1021.22027-linux-x64/bin/linux-x86_64/codex.real",
     # these boxes are meant to run codex with full access: no sandbox, no prompts
@@ -237,6 +239,74 @@ def load_or_make_id(path, name=""):
     write_id(path, v)
     write_id(stable, v)
     return v
+
+
+def pid_alive(pid):
+    """Is this pid still a live process? (Windows has no kill(pid, 0).)"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)   # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259                        # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True                                          # exists, just not ours
+    # A killed child its parent never waited on still answers kill(0) as a ZOMBIE, and
+    # a zombie must not hold the lock (hatest SIGKILLs an agent, then starts a new one).
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+        return state != "Z"
+    except Exception:
+        return True
+
+
+def acquire_pid_lock(path):
+    """Claim this install directory for one agent process.
+
+    The lock is a pid file rather than a process scan, because the scan is not
+    answerable from where it would have to run: an unelevated Win32_Process query
+    cannot read the command line of a process Task Scheduler started in another
+    session, so a caller could not tell "already running" from "not started" --
+    and two connections with the same agent.id make the hub flip between them.
+    Returns the pid that already holds it, or None once the lock is ours.
+    """
+    held = 0
+    try:
+        if os.path.exists(path):
+            held = int((open(path, encoding="utf-8").read() or "0").strip() or 0)
+    except Exception:
+        held = 0
+    if held and held != os.getpid() and pid_alive(held):
+        return held
+    try:
+        open(path, "w", encoding="utf-8").write(str(os.getpid()))
+        atexit.register(_release_pid_lock, path)
+    except Exception as e:
+        log("agent", "cannot write the pid lock", path, "-", e)
+    return None
+
+
+def _release_pid_lock(path):
+    try:
+        if os.path.exists(path) and int((open(path, encoding="utf-8").read()
+                                         or "0").strip() or 0) == os.getpid():
+            os.remove(path)
+    except Exception:
+        pass
 
 
 class Agent:
@@ -559,9 +629,18 @@ async def main():
         if getattr(a, k) is not None:
             cfg[k] = getattr(a, k)
     if a.probe:
-        import json
-        import sys
         sys.exit(probe(cfg))
+    # the lock belongs to the INSTALL, and one directory can hold several configs
+    # (hatest does), so the default follows the config file rather than agent.py
+    lock = (cfg.get("pid_file") or "").strip()
+    lock = (lock if os.path.isabs(lock)
+            else os.path.join(os.path.dirname(os.path.abspath(a.config)), "agent.pid"))
+    other = acquire_pid_lock(lock)
+    if other:
+        log("agent", "another agent (pid %s) already owns this install -- exiting."
+            " Two connections with one agent.id make the hub flip between them, which"
+            " looks like an offline machine." % other)
+        sys.exit(3)                       # agent-loop.cmd stops rather than fighting
     ag = Agent(cfg)
     stop = asyncio.get_event_loop().create_future()
     loop = asyncio.get_event_loop()

@@ -158,6 +158,7 @@ def mk_agent(port, name, token=None, hub_port=None, env=None, local=False, **ove
     cfg = os.path.join(TMP, "agent-%s.config" % name)
     lines = ["hub=%s" % hub_ep, "token=%s" % token,
              "name=%s" % name, "id_file=%s/%s.id" % (TMP, name),
+             "pid_file=%s/agent-%s.pid" % (TMP, name),
              "workdir=%s" % TMP, "codex_bin=%s" % FAKE, "approval=on-request",
              "sandbox=workspace-write"]
     for k, v in over.items():
@@ -425,6 +426,16 @@ async def run():
           ags[0].get("codex"))
     check("agent ids are pinned in the hub registry (TOFU enrolment)",
           all(a.get("pinned") for a in ags))
+    # one install = one agent. The pid lock must refuse a second process: two
+    # connections with the same agent.id make the hub flip between them, and an
+    # installer cannot even see the first one (cross-session CommandLine is NULL).
+    spawn([sys.executable, "agent.py", "--config", TMP + "/agent-alpha.config"],
+          "%s/agent-dup.log" % TMP)
+    await asyncio.sleep(2.5)
+    dup = open("%s/agent-dup.log" % TMP, errors="replace").read()
+    check("a second agent on the same install refuses to start (agent.pid lock)",
+          "already owns this install" in dup,
+          [l for l in dup.splitlines() if "owns this install" in l][:1])
     all_ags = agents_of(18901)
 
     async with Pen(18901) as pen:
@@ -563,7 +574,8 @@ async def run():
         for p, _ in procs:
             if p.poll() is None and open("/proc/%d/cmdline" % p.pid, "rb").read().decode().find("agent-beta.config") >= 0:
                 p.send_signal(signal.SIGKILL)
-                break
+                p.wait()          # reap it: an unwaited child stays a zombie, and a
+                break             # zombie still answers kill(0) -- see acquire_pid_lock
         def beta_offline():
             for a in pen.ev:
                 if a.get("type") != "agents":
@@ -777,13 +789,15 @@ async def run():
         h3, tok3 = mk_hub(18903, tls_cert=TMP + "/hub.crt", tls_key=TMP + "/hub.key")
         wr(TMP + "/agent-tls.config", [
             "hub=wss://127.0.0.1:18903", "token=%s" % tok3, "name=tlsbox",
-            "id_file=%s/tls.id" % TMP, "workdir=%s" % TMP, "codex_bin=%s" % FAKE,
+            "id_file=%s/tls.id" % TMP, "pid_file=%s/tls.pid" % TMP,
+            "workdir=%s" % TMP, "codex_bin=%s" % FAKE,
             "tls_ca=%s/hub.crt" % TMP])
         spawn([sys.executable, "agent.py", "--config", TMP + "/agent-tls.config"],
               "%s/agent-tls.log" % TMP)
         wr(TMP + "/agent-tlsnaive.config", [
             "hub=wss://127.0.0.1:18903", "token=%s" % tok3, "name=tlsnaive",
-            "id_file=%s/tlsn.id" % TMP, "workdir=%s" % TMP, "codex_bin=%s" % FAKE])
+            "id_file=%s/tlsn.id" % TMP, "pid_file=%s/tlsn.pid" % TMP,
+            "workdir=%s" % TMP, "codex_bin=%s" % FAKE])
         spawn([sys.executable, "agent.py", "--config", TMP + "/agent-tlsnaive.config"],
               "%s/agent-tlsnaive.log" % TMP)
         online = await wait_until(lambda: [a for a in agents_of(18903, tls=True)

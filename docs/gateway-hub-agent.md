@@ -38,14 +38,14 @@ hub→agent 的请求带 id 并有超时（beszel 的 request manager）、hub �
 | 文件 | 角色 |
 |---|---|
 | `hub.py` | hub：笔端 WS、agent WS、注册表、路由、HTTP 状态页 |
-| `agent.py` | agent：反连 hub、持有 codex、跑 run/停止/新会话（协议里保留 approve/deny，但整条车队默认完全访问，见 §3.1）、上报状态 |
+| `agent.py` | agent：反连 hub、持有 codex、跑 run/停止/新会话（协议里保留 approve/deny，但整条车队默认完全访问，见 §3.1）、上报状态；启动时锁 `agent.pid`（一个安装目录只允许一个 agent，见 §4.2） |
 | `codex_core.py` | codex 集成（`app-server` 优先，`exec --json` 回退）——agent 与旧 gw 共用 |
 | `veyra_net.py` | 共用件：配置、日志、id-keyed RPC、令牌握手、退避、endpoint 解析 |
 | `codex_sessions.py` | agent 侧：列出 / 展开这台机器上 codex 自己的会话记录，并把归档、删除真正作用在那台机器的文件上 |
 | `hub.config` / `agent.config` | 两侧配置 |
 | `hub_state.json` | hub 的持久状态：agent_token、已钉定的 agent、最后已知信息 |
 | `deploy/install-hub.sh` `install-agent.sh` `install-agent.ps1` `agent.config.template` `*.service` `Dockerfile` `docker-compose.yml` `nginx-hub.conf`、`../.dockerignore` | 云/机器部署件（agent 脚本也从 hub 的 `/install-agent.*` 下发） |
-| `hatest.py` `selftest.py` `fake_codex.py` | 验收（假 codex，61 项）与真机烟测 |
+| `hatest.py` `selftest.py` `fake_codex.py` | 验收（假 codex，65 项）与真机烟测 |
 | `gw.py` | 旧单进程形态（保留作回退，已改为复用 `codex_core`） |
 
 ## 3. 协议
@@ -171,7 +171,7 @@ docker compose stop && <清 hub_state.json> && docker compose up -d   # 改注�
 ```bash
 # 生产 hub 钉死了 agent 名单（allow_new_agents=0），云端只跑「笔侧」冒烟集：
 cd gateway && ./hatest.py --hub-url wss://hub.example.com --agent-token <AGENT_TOKEN> --pen-token <PEN_TOKEN> --smoke   # 10/10
-./hatest.py                            # 本机全套（自建 hub + 2 个测试 agent）  56/56
+./hatest.py                            # 本机全套（自建 hub + 2 个测试 agent）  65/65
 ./selftest.py --url wss://hub.example.com/ --token <PEN_TOKEN> "只用两个字回答：收到"
 ```
 
@@ -217,9 +217,12 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 #     S4U 挂在 **New-ScheduledTaskPrincipal -LogonType S4U** 上，再用 -Principal 交给 Register-ScheduledTask；
 #     Register-ScheduledTask **本身没有 -LogonType**（写了就报「找不到与参数名称 'LogonType' 匹配的参数」、
 #     整个注册被跳过），New-ScheduledTaskTrigger 也**没有 -AtBoot**（开机触发器叫 -AtStartup）。
-#   这两处都包在 try 里，任一拿不到就降级（交互任务 / 只用 AtLogOn+每 5 分钟重复）并打印说明，不中断安装；
-#   注册后还会实测一次：S4U 任务起来了但没有 agent 进程（多半是账户缺「作为批处理作业登录」权限，
-#   0x80070569）→ 自动改成交互任务再启一次
+#   这两处都包在 try 里，任一拿不到就降级（交互任务 / 只用 AtLogOn+每 5 分钟重复）并打印说明，不中断安装。
+#   注册按「最好用的形态」逐个试，**哪个真的把 agent 起来就用哪个**（每次最多等 20 s，证据看 agent.log 的
+#   mtime 或 agent.pid 里的 pid 还活着 —— 不要靠列进程判断，见下面）：
+#     S4U + 隐藏启动器 → 交互 + 隐藏启动器 → S4U + cmd.exe → 交互 + cmd.exe
+#   每次换形态前都 Stop-ScheduledTask + 杀掉 cmd/wscript/python（否则 launcher 的守卫与 agent.pid 锁
+#   会把新实例挡掉，机器反而一个都不跑）。全失败会明确警告并给出手工跑 loop 的命令
 #   看状态：Get-ScheduledTask VeyraAgent | Get-ScheduledTaskInfo   · 日志：notepad <安装目录>\agent.log
 #   停掉：Stop-ScheduledTask VeyraAgent 再把 python 子进程杀了（loop 会重新拉起）
 #   想真正以 SYSTEM/服务方式开机跑仍需管理员；普通用户下 S4U + AtStartup 已经做到「不登录也在跑」
@@ -234,6 +237,7 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 - **`codex_bin` 写成绝对路径**：脚本把 `--probe` 探到的路径写进 `agent.config`。裸 `codex` 在
   systemd 的 PATH 里通常找不到，而 agent 与 codex 同目录时 `./codex` 又是相对 run 的 workdir 解析的，
   会报 `codex unavailable: 'codex'`（`agent.py resolve_codex` 现在只接受绝对路径或 PATH 命中的结果）。
+- **判断「agent 起没起来」不能用进程扫描**（2026-12-03 踩过）：非管理员的 `Win32_Process` 查询**读不到别的会话里那个进程的 `CommandLine`**（返回 NULL），于是任务用 S4U 正常跑着、脚本却数出 0 个进程，把没窗口的 S4U 任务降级成了有窗口的交互任务（黑窗口就是这么回来的），而且 `Register -Force` 会顺手停掉本来已经 `paired` 的那个 agent。可靠证据有两个：`agent.log` 的 mtime 晚于本次启动、`agent.pid` 里的 pid 还活着。`agent.py` 自己会写/清 `agent.pid`（默认在配置文件所在目录，可用 `pid_file=` 指定），并且**第二个实例读到活着的锁就直接退出（rc=3）**，`agent-loop.cmd` 见 rc=3 就不再有节奏地重试 —— 两条同 `agent.id` 的连接会让 hub 在两条 WS 间来回换路由，看起来就是机器忽在线忽离线。判断 pid 存活时注意 **僵尸**：被 SIGKILL 但没被父进程 wait 的子进程仍然回答 `kill(pid,0)`，所以 `pid_alive()` 会看 `/proc/<pid>/stat` 的 `Z` 状态。
 - **agent 身份也搬得出扩展目录**：`agent.id` 默认放在安装目录里，而「装到 codex 同目录」意味着
   每次扩展升级（`openai.chatgpt-<版本>`）都会搬家 → 新目录会生成新 id，hub 里这台机器变成
   「待批准」，旧的离线记录还留着（踩过，2026-12-02 Windows 实测）。现在 `load_or_make_id`
@@ -299,14 +303,15 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 ## 5. 验收
 
 ```bash
-cd gateway && ./hatest.py          # 64 项，假 codex，不碰真模型：见下
+cd gateway && ./hatest.py          # 65 项，假 codex，不碰真模型：见下
 ./selftest.py "只用两个字回答：收到"  # 对真 hub+agent+codex 跑一次真回合
 ```
 
 `hatest.py` 覆盖：两个 agent 反连并注册、hub 钉定 id、笔 hello/hello_ok fleet、
 run→thought/tool/message chunk→final、`select` 换机器、busy 拒绝、stop、
 审批（id 加命名空间 + 回传 agent）、agent 被杀→hub 标离线→agent 自动重连→路由恢复、
-错 token 的 agent 被拒、假 hub 被 agent 拒、`pen_token` 对页面/API/笔的约束、
+错 token 的 agent 被拒、假 hub 被 agent 拒、**同一安装目录的第二个 agent 被 `agent.pid` 锁拒掉**
+（日志出现 `already owns this install`、rc=3，且不会第二条连接上来）、`pen_token` 对页面/API/笔的约束、
 wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agent 安装包端点
 （manifest / 逐文件 sha256 / 生成的 `agent.config` 不含 token / `hub.config` 404 / 路径穿越 404 /
 两个安装脚本可下载 + bundle 里带 systemd 单元 + 两份安装脚本都自带「服务它的那个 hub 地址」），
@@ -321,6 +326,8 @@ wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agen
 | 笔上出现「完全访问权限未开启，操作被沙箱挡住」 | 那台机器的 codex 不是全访问：`agent.config` 的 `sandbox/approval`（默认 `danger-full-access` / `never`）或 `~/.codex/config.toml` 被改小了。改回来 + `systemctl restart veyra-agent`（Windows 重启计划任务 VeyraAgent），再点笔上「新会话」重试；笔端收到 `approval` 会自动拒绝，不会卡住 |
 | agent 报 `codex unavailable: 'codex'` | `codex_bin` 是裸名字且不在 PATH 里（agent 与 codex 同目录时尤其容易踩，见 §4.2）。一行安装会写绝对路径；手工装就 `agent.py --probe` 拿路径填进 `agent.config` |
 | Windows 上机器时在线时离线、日志里 `not approved yet` | 十有八九是 codex/扩展升级把安装目录换了（`openai.chatgpt-<版本>`），新目录里的 `agent.id` 是新身份 → 去笔的 Codex 页点黄色「待批准」chip 批准即可；用当前安装脚本重跑一次会找回旧 `agent.id` 复用（身份镜像在 `%USERPROFILE%\.veyra-agent\<name>.id`） |
+| Windows：明明 S4U 任务在跑，脚本却说 `S4U task started nothing` 然后降级成交互任务（黑窗口回来） | 上一版靠列进程判断，而非管理员查不到别的会话里进程的 `CommandLine` → 数出 0。现在看 `agent.log` mtime + `agent.pid`；只有 `LastTaskResult=0x80070569`（账户缺「作为批处理作业登录」）或 20 s 内三样证据都没有，才降级，且降级前会先 `Stop-ScheduledTask` + 杀掉 cmd/wscript/python（否则 launcher 的守卫和 `agent.pid` 会拒绝新实例，机器反而一个都不跑）。重跑一行安装即可 |
+| agent 日志出现 `another agent (pid N) already owns this install` | 同一安装目录已有 agent 在跑（`agent.pid` 锁）。多半是手工跑过一次 + 计划任务又跑一次；杀掉多余的那个，或让任务自己跑。若那个 pid 其实已经死了：那是它没被父进程回收（僵尸），`pid_alive()` 已按 `/proc/<pid>/stat` 的 `Z` 处理 |
 | Windows 上「必须一直开着那个命令窗口」/ 任务 `State=Running` 但 hub 里看不到机器 | 2026-12-02 之前的 `install-agent.ps1` 直接把 python 挂在任务上：没有日志、窗口一关就断、且旧实例还在时 hub 会在两条同 `agent.id` 的连接间来回切换（看起来就是「手工跑才在线」）。**重跑一行安装**即可：现在生成 `agent-loop.cmd`（重启 + `agent.log`）、注册前会杀掉本目录旧 agent 进程、并加 5 分钟重复触发兜底 |
 | 笔的 Web「Hub 机器」里点「移出名单 / 删除记录」没反应 | 两个独立原因：① 那四个动作没有 try/catch，HTTP 层失败（未鉴权、apk 里还没有这条路由返回 404、hub 不可达）变成**静默的 Promise reject**，看起来就是「点了没反应」—— 现在统一走 `fleetAct()`，失败一定 toast 并在状态行写明原因；② 页面重读的是笔的 WS 推送缓存，而 hub 只在**事件**时推 `agents`，离线条目的「Ns 前」会冻结、笔断线期间的改动也看不见 —— `GET /api/hub/agents` 改成**先向 hub 实时取**（`source:"http"`），失败才回退推送缓存，且 pin/unpin/reject/forget 成功后笔端 `GatewayClient.refreshFleet()` 立刻刷缓存（chip / 监控 / 表格三处一致） |
 | hub 状态页上在线机器没有「移除」入口、点动作整页跳走 | 旧版离线行才有操作列（在线行是空的），链接是裸 `<a href="/api/unpin?...">` 不带 token、点了就把状态页换成一段 JSON。现在三条动作都在页里 fetch 完重绘，在线行也给「移出名单（会立刻踢下线）」，机器名/workdir 走 `esc()` |
