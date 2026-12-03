@@ -3,8 +3,14 @@
 set -e
 cd "$(dirname "$0")"
 
-SDK=/opt/android-sdk
+# SDK location: ANDROID_HOME wins (that is where the GitHub runner keeps it), /opt/android-sdk
+# is this dev box. The toolchain version is pinned so CI and local builds stay identical.
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}
 BT=$SDK/build-tools/28.0.3
+if [ ! -x "$BT/aapt2" ]; then
+  echo "build-tools 28.0.3 not found under $SDK - install it: sdkmanager \"build-tools;28.0.3\" \"platforms;android-27\"" >&2
+  exit 1
+fi
 PLATFORM=$SDK/platforms/android-27/android.jar
 OUT=build
 APK=app/veyra.apk
