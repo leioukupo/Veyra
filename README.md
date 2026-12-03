@@ -1,5 +1,7 @@
 # Veyra — TS500 语音笔
 
+[![apk release](https://github.com/leioukupo/Veyra/actions/workflows/release.yml/badge.svg)](https://github.com/leioukupo/Veyra/releases/latest)
+
 把一支闲置的安卓扫描笔（TS500）改成**随身的语音 AI 终端**：拿起来长按就说话，AI 听懂、回答、念出来；
 翻到第③页还能**用语音指挥任意一台机器上的 codex 干活**，并在笔上阅读/管理那台机器上 codex 的历史会话。
 
@@ -85,6 +87,7 @@
 ```bash
 ./build.sh                                   # 手动工具链出 app/veyra.apk（aapt2→javac→d8→签名→api-check）
 adb connect 203.0.113.10:12993 && adb -s 203.0.113.10:12993 install -r app/veyra.apk
+git tag v1.0.0 && git push origin v1.0.0     # 正式版走 GitHub Actions：构建+签名 → Release 挂 apk（见 docs/usage.md）
 ./tools/install-device.sh                    # 幂等：keylayout / keyd 守护 / appops / 桌面接管 / frpc
 gateway/deploy/install-hub.sh --port 8765    # 云 hub（打印 AGENT_TOKEN / PEN_TOKEN；现场用 docker-compose）
 

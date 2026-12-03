@@ -24,6 +24,7 @@ TS500「Android OCR Pen」（Rockchip RK3326 / Android 8.1 userdebug）语音笔
   旧单进程 `gw.py` 保留作回退；另有 fake ASR/TTS/AI 联调服务与 `hatest.py` 验收（75 项）
 - `tools/` — keyd 守护、设备侧安装脚本（含 PassNAT frpc 隧道 + Web 桥）、构建链 API 检查
 - `build.sh` — 手动工具链出 `app/veyra.apk`（aapt2 → javac → d8 → zipalign → apksigner → api-check）
+- `.github/workflows/release.yml` — 打 tag 就在 CI 上跑同一个 `build.sh`，签好名的 apk 挂到 Release
 
 ## 快速上手
 > 本文与 docs/ 里的 `203.0.113.x`、`*.example.com` 都是**占位**（推 GitHub 前统一打码）；
@@ -56,7 +57,34 @@ gateway/start.sh                             # 本机同时跑 hub+agent（本�
 #   页面上还能直接编辑笔上的 frpc 配置：见 tools/README.md 的“远程访问”一节
 ```
 
-## 无 GPU 现场（当前）：一切经 OpenAI 兼容网关
+## 发布 APK（GitHub Actions）
+
+`.github/workflows/release.yml`：**打一个 tag 就发布** —— ubuntu runner 装 `build-tools;28.0.3` +
+`platforms;android-27` + JDK 11 + node，跑的就是本机那个 `./build.sh`（工具链一致，不搞 Gradle），
+产物 `Veyra-<versionName>-<versionCode>.apk` 与 `.sha256` 挂到 Release（同时留 artifact）。
+
+```bash
+# 1) 一次性配置签名（仓库 secret；必须与笔上已装的那把 key 相同，否则只能先卸载再装）
+base64 -w0 key/veyra.keystore | gh secret set VEYRA_KS_B64
+tr -d '\r\n' < key/pass       | gh secret set VEYRA_KS_PASS
+#    验签：keytool -list -keystore key/veyra.keystore -storepass $(cat key/pass) -v | grep -i sha256
+#    与 apk 上的一致：$ANDROID_HOME/build-tools/28.0.3/apksigner verify --print-certs app/veyra.apk
+# 2) 发版：先改版本号，再打 tag
+#    app/AndroidManifest.xml 的 android:versionName / android:versionCode
+#    versionCode 约定 = 主*1000000 + 次*1000 + 补丁（1.0.0 -> 1000000），保证单调（-r 装才不会 downgrade 失败）
+git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName，不一致 workflow 直接失败
+```
+
+- **版本只有一个来源**：`app/AndroidManifest.xml`。tag 与 `versionName` 不符 → 构建前就报错，避免发出去
+  的包和界面/历史里显示的版本串起来。
+- **缺 secret 时明确失败**，不会现造一把钥匙签出一个装不上的包（签名不同 → `INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
+  没有真实签名钥匙时也可以手动跑 workflow（Actions → Run workflow），它会因为同样的检查而失败 ——
+  想验证「CI 能不能构建」就临时用一把自造 key（`keytool -genkeypair` 后 `base64 -w0` 塞进 secret），
+  但那种 apk **只能全新安装**，别发 Release。
+- Release 正文自动带：commit sha、`versionName/versionCode`、sha256、签名证书指纹、`adb install -r` 命令。
+- 手动跑（无 tag）只上传 artifact 不发 Release，适合验证 CI 与本机构建一致。
+
+
 
 网关：`https://api.example.com/v1`（New API，OpenAI 兼容）。Web 页各字段怎么填：
 
