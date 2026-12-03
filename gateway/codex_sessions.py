@@ -237,14 +237,33 @@ def delete_session(cfg, ident):
     return {"ok": True, "path": path}
 
 
-def session_detail(cfg, ident, max_msgs=60):
-    """The conversation itself: user/assistant messages, plus the tool calls between them."""
+def session_detail(cfg, ident, max_msgs=60, skip=0):
+    """One window of the conversation: user/assistant messages plus tool calls.
+
+    A long session is read in windows -- `skip` items are already shown, and the
+    caller (pen page or web page) asks for the next one when it reaches the bottom.
+    Only the requested window is kept in memory, while `total` counts every item in
+    the file, so the caller can say "N of T" instead of a vague "showed some".
+    """
     path = find_file(cfg, ident)
     if not path:
         return None
     max_msgs = max(4, min(int(max_msgs or 60), 400))
+    skip = max(0, int(skip or 0))
+    need = skip + max_msgs
     meta, _t, _m, _c, _k, ended = _scan(path, want_title=False)
-    items, truncated = [], False
+    items, total, first_user = [], 0, ""
+
+    def take(o, role, txt):
+        """Count every item; keep only the ones inside the requested window."""
+        nonlocal total, first_user
+        total += 1
+        if role == "user" and not first_user:
+            first_user = txt          # the title must not move with the window
+        if total <= skip or total > need:
+            return
+        items.append({"role": role, "text": txt, "ts": _epoch(o.get("timestamp") or "")})
+
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -261,24 +280,16 @@ def session_detail(cfg, ident, max_msgs=60):
                     txt = _clean(_text_of(p), 4000)
                     if not txt:
                         continue
-                    if len(items) >= max_msgs:
-                        truncated = True
-                        continue
-                    items.append({"role": role, "text": txt,
-                                  "ts": _epoch(o.get("timestamp") or "")})
+                    take(o, role, txt)
                 elif t == "response_item" and p.get("type") == "function_call":
-                    if len(items) < max_msgs:
-                        args = str(p.get("arguments") or "")[:160]
-                        items.append({"role": "tool",
-                                      "text": p.get("name", "?") + " " + args,
-                                      "ts": _epoch(o.get("timestamp") or "")})
+                    take(o, "tool",
+                         str(p.get("name", "?")) + " " + str(p.get("arguments") or "")[:160])
     except Exception:
         pass
     st = os.stat(path)
     return {
         "id": _ident(path, meta),
-        "title": (items[0]["text"][:120] if items and items[0]["role"] == "user"
-                  else _clean(meta.get("cwd") or "", 120)),
+        "title": _clean(first_user or meta.get("cwd") or "", 120),
         "cwd": meta.get("cwd") or "",
         "source": meta.get("source") or "",
         "cli": meta.get("cli_version") or "",
@@ -286,7 +297,12 @@ def session_detail(cfg, ident, max_msgs=60):
         "started": _epoch(meta.get("timestamp") or "") or int(st.st_mtime),
         "updated": int(st.st_mtime),
         "bytes": int(st.st_size),
-        "truncated": truncated,
         "ended": ended,
         "messages": items,
+        # paging: the pen / web page asks again with skip = skip + count
+        "skip": skip,
+        "count": len(items),
+        "total": total,
+        "has_more": total > skip + len(items),
+        "truncated": total > skip + len(items),   # older callers read this one
     }

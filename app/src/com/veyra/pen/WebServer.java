@@ -320,12 +320,12 @@ public class WebServer {
         return json(new JSONObject(c.webSessions()));
     }
 
-    /** POST /api/codex/session {key}: open one conversation from that list. */
+    /** POST /api/codex/session {key, skip}: open a conversation, or the next window. */
     private Response coreSession(String body) throws Exception {
         CoreService c = core;
         if (c == null) return json(new JSONObject().put("ok", false).put("error", "服务未就绪"));
-        return json(new JSONObject(c.webSession(new JSONObject(body == null ? "{}" : body)
-                .optString("key"))));
+        JSONObject b = new JSONObject(body == null ? "{}" : body);
+        return json(new JSONObject(c.webSession(b.optString("key"), b.optInt("skip", 0))));
     }
 
     /** POST /api/codex/archive | /api/codex/delete {key}: act on that machine. */

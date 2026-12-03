@@ -485,7 +485,7 @@ class Agent:
                 d = await loop.run_in_executor(
                     None, cs.session_detail, self.cfg,
                     m.get("session") or m.get("key") or "",
-                    m.get("max_msgs") or 60)
+                    m.get("max_msgs") or 60, m.get("skip") or 0)
                 if d is None:
                     await self.emit({"type": "error", "rid": m.get("id"),
                                      "message": "no such codex session"})

@@ -283,6 +283,17 @@ class Pen:
             return self.find(t, **match)
         return await wait_until(chk, timeout, "%s %s" % (t, match))
 
+    def count_of(self, t):
+        return len([e for e in self.ev if e.get("type") == t])
+
+    async def expect_next(self, t, before, timeout=15.0):
+        """The newest frame of `t`, but only once one more has actually arrived --
+        paging answers all look alike, so matching by type would re-read window 1."""
+        def chk():
+            hits = [e for e in self.ev if e.get("type") == t]
+            return hits[-1] if len(hits) > before else None
+        return await wait_until(chk, timeout, "%s window #%d" % (t, before + 1))
+
 
 def live(name):
     """The online entry for an agent name (offline leftovers stay in the registry)."""
@@ -466,6 +477,34 @@ async def run():
               [m["role"] for m in ses.get("messages") or []]
               == ["user", "tool", "tool", "tool", "assistant"],
               [m["role"] for m in ses.get("messages") or []])
+        n_ses = pen.count_of("session")
+
+        # ---- a long conversation is read in windows: the page keeps asking as you
+        #      scroll to the bottom, rather than showing the first N and going quiet
+        # 4 is the smallest window session_detail allows
+        await pen.send(type="session", id=key, max_msgs=4)
+        w1 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        n_ses = pen.count_of("session")
+        check("a long session comes back as a window with total + has_more",
+              [m["role"] for m in w1.get("messages") or []]
+              == ["user", "tool", "tool", "tool"]
+              and w1.get("skip") == 0 and w1.get("count") == 4
+              and w1.get("total") == 5 and w1.get("has_more"),
+              {k: w1.get(k) for k in ("skip", "count", "total", "has_more")})
+        await pen.send(type="session", id=key, max_msgs=4, skip=2)
+        w2 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        n_ses = pen.count_of("session")
+        check("skip=2 returns the rest and keeps the same title",
+              [m["role"] for m in w2.get("messages") or []]
+              == ["tool", "tool", "assistant"]
+              and w2.get("skip") == 2 and w2.get("title") == w1.get("title"),
+              [m["role"] for m in w2.get("messages") or []])
+        await pen.send(type="session", id=key, max_msgs=4, skip=4)
+        w3 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        check("the last window reports nothing more to load",
+              [m["role"] for m in w3.get("messages") or []] == ["assistant"]
+              and w3.get("skip") == 4 and not w3.get("has_more"),
+              {k: w3.get(k) for k in ("skip", "count", "total", "has_more")})
         # ---- archive / delete a conversation, executed on that machine
         home = os.path.join(TMP, "codexhome")
         sess_key = [r for r in rows if str(r.get("title", "")).startswith("把 README")][0]["key"]

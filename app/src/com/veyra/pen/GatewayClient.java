@@ -265,13 +265,21 @@ public class GatewayClient {
         });
     }
 
-    public void requestSession(String key) {
+    public void requestSession(String key) { requestSession(key, 0); }
+
+    /**
+     * One window of a conversation: `skip` items are already on screen, so the page
+     * can keep pulling the rest as the user scrolls to the bottom instead of showing
+     * the first N and going quiet.
+     */
+    public void requestSession(String key, int skip) {
         if (key == null || key.isEmpty()) return;
         io.execute(() -> {
             try {
                 JSONObject o = new JSONObject();
                 o.put("type", "session");
                 o.put("id", key);
+                if (skip > 0) o.put("skip", skip);
                 sendText(o.toString());
             } catch (Exception ignored) {}
         });

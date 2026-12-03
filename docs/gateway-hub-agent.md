@@ -55,13 +55,13 @@ hub→agent 的请求带 id 并有超时（beszel 的 request manager）、hub �
 ```
 pen → hub : hello{token?,agent?} | select{agent} | run{text}
             | approve{id} | deny{id} | stop | reset
-            | sessions{limit} | session{id}
+            | sessions{limit} | session{id, skip, max_msgs}
             | session_archive{key} | session_del{key}
 hub → pen : hello_ok{codex,mode,agent,agents[],pending[]}
             | agents{agents[],pending[],agent}
             | state{s,agent} | chunk{kind:thought|message|tool, text, agent}
             | approval{id,prompt,agent} | final{text,agent} | error{message,agent}
-            | sessions{sessions[],roots} | session{session}
+            | sessions{sessions[],roots} | session{session{…,skip,count,total,has_more}}
             | session_op{op,key,ok,error,agent}
 ```
 
@@ -69,8 +69,12 @@ hub → pen : hello_ok{codex,mode,agent,agents[],pending[]}
   `pending[]` = 带对了 `agent_token` 但还没批准的机器（`{id,name,host,workdir,codex,seen_s}`）。
 - 每条 `agents`/`state` 都带 `agent` = **这条连接**当前驱动的机器名（两台笔可以各驱动一台），
   笔上的 chips 高亮、会话列表读的是哪台机器，都跟着它走。
-- `sessions{limit}` / `session{id}` 是只读查询：hub 转给路由的 agent，对方读
+- `sessions{limit}` / `session{id, skip, max_msgs}` 是只读查询：hub 转给路由的 agent，对方读
   `~/.codex/sessions`（或 `codex_home`）并用 `sessions` / `session` 事件回。
+  **长会话按窗口读**：一次最多 400 条（笔上默认 60），回包带 `skip / count / total / has_more`，
+  笔上第③页滚到底、或网页点「继续加载剩下的 N 条」，就用 `skip = 已显示条数` 再要下一窗；
+  `total` 是整个会话的条数，所以界面能说「已显示 60 / 共 1604 条」而不是含糊的「只显示了若干条」。
+  标题取第一条 user 消息，不随窗口移动（`first_user`）。
 - `session_archive{key}` / `session_del{key}` 让那台机器自己动文件：归档 = 移到
   `archived_sessions/`（保留日期子路径，仍可列出并标 `archived`），删除 = 直接删掉，
   **不可恢复**。结果用 `session_op{op,key,ok,error,agent}` 回执；`key` 必须是该目录内的
@@ -97,7 +101,7 @@ hub → agent : auth_ok{agent_id} | auth_pending{agent_id,message} | auth_error{
 agent → hub : status{name,host,workdir,codex,mode,busy,load1,disk_free_gb} | event{event:{…}} | pong | ack{id,ok,error}
 hub → agent : run{text,id} | approve{approval_id,id} | deny{id} | stop{id}
                   | reset{id} | ping{want_status}
-                  | sessions_req{limit,workdir} | session_req{session,max_msgs}
+                  | sessions_req{limit,workdir} | session_req{session,max_msgs,skip}
                   | session_archive_req{key} | session_del_req{key}
 ```
 
@@ -298,7 +302,7 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 | 第 ③ 页顶部 bar | 只有两个按钮：**最左 `刷新`**（重取那台机器的会话列表）、**最右 `返回`**（逐级退：会话详情 → 列表 → 第 ② 页）。没有「实时输出」切换按钮，也没有会话计数 |
 | 第 ③ 页底部一行（四个键） | `停止` / `新会话` / `播报`（念上一条 codex 回答）/ `发送`（把草稿框里的话交给 codex）。没有批准/拒绝键 |
 | 第 ③ 页长按 203 = 在本页聆听 | 不跳到 AI 页：聆听中/实时字幕显示在底部的**草稿框**里，说完（松手后静音自动收尾，或再长按一次 203）文字停在那里，**点「发送」才真的 run**。没说内容 → 提示「没听到什么」；空草稿点发送 → 提示「没有可发送的内容」 |
-| 网页「Codex 会话（机器上已有）」（`POST /api/codex/sessions`、`POST /api/codex/session {key}`、`POST /api/codex/archive`、`POST /api/codex/delete`，都带 `{key}`） | 同一份历史在浏览器里看：列表 + 点标题展开消息（含工具调用订单）；每行的「归档 / 删除」与笔上长按菜单走同一条通路，作用在那台机器的文件上 |
+| 网页「Codex 会话（机器上已有）」（`POST /api/codex/sessions`、`POST /api/codex/session {key, skip}`、`POST /api/codex/archive`、`POST /api/codex/delete`，都带 `{key}`） | 同一份历史在浏览器里看：列表 + 点标题展开消息（含工具调用）；长的会话末尾给「继续加载剩下的 N 条」（`skip` 递增），显示到 `共 T 条，已全部显示` 为止；每行的「归档 / 删除」与笔上长按菜单走同一条通路，作用在那台机器的文件上 |
 
 ## 5. 验收
 

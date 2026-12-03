@@ -176,7 +176,7 @@ public class CoreService extends android.app.Service {
                 gw.run(text);
             }
             @Override public void gwSessions()         { gw.requestSessions(30); }
-            @Override public void gwSession(String k)  { gw.requestSession(k); }
+            @Override public void gwSession(String k, int skip) { gw.requestSession(k, skip); }
             @Override public void gwSessionOp(String action, String k) {
                 gw.requestSessionOp(action, k);
             }
@@ -596,21 +596,29 @@ public class CoreService extends android.app.Service {
         return sessAnswer.isEmpty() ? errJson("没有返回") : sessAnswer;
     }
 
-    /** POST /api/codex/session {key}: open one of them. */
-    public String webSession(String key) {
+    /**
+     * POST /api/codex/session {key, skip}: open one of them, or pull the next window
+     * of an already open conversation (skip = how many items the page has rendered).
+     */
+    public String webSession(String key, int skip) {
         if (key == null || key.isEmpty()) return "{\"ok\":false,\"error\":\"缺 key\"}";
         sessPendingKey = key;
+        sessPendingSkip = skip < 0 ? 0 : skip;
         return webAskHistory(false, 0);
     }
 
+    public String webSession(String key) { return webSession(key, 0); }
+
     private volatile String sessPendingKey = "";
+    private volatile int sessPendingSkip = 0;
 
     private String webAskHistory(boolean list, int unused) {
         if (!gw.isUp()) return "{\"ok\":false,\"error\":\"Hub 未连接\"}";
         sessAnswer = "";
         java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
         sessLatch = l;
-        if (list) gw.requestSessions(40); else gw.requestSession(sessPendingKey);
+        if (list) gw.requestSessions(40);
+        else gw.requestSession(sessPendingKey, sessPendingSkip);
         try {
             if (!l.await(10000, java.util.concurrent.TimeUnit.MILLISECONDS))
                 return "{\"ok\":false,\"error\":\"等待机器响应超时\"}";

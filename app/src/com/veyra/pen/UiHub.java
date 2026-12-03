@@ -80,7 +80,7 @@ public final class UiHub {
         void gwSelect(String agent);
         /** the codex conversations already on the routed machine */
         void gwSessions();
-        void gwSession(String key);
+        void gwSession(String key, int skip);
         /** archive / delete one of that machine's codex conversations */
         void gwSessionOp(String action, String key);
         /** let a pending machine join the hub fleet / send it away again */
@@ -158,7 +158,10 @@ public final class UiHub {
         Sink x = sink; if (x != null) MAIN.post(() -> x.onGwSession(o));
     }
     public static void cmdGwSessions()             { Cmd c = cmd; if (c != null) MAIN.post(c::gwSessions); }
-    public static void cmdGwSession(String k)      { Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwSession(k)); }
+    public static void cmdGwSession(String k)      { cmdGwSession(k, 0); }
+    public static void cmdGwSession(String k, int skip) {
+        Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwSession(k, skip));
+    }
     public static void cmdGwSessionOp(String a, String k) {
         Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwSessionOp(a, k));
     }

@@ -579,9 +579,11 @@ class Hub:
                                "limit": m.get("limit") or 30,
                                "workdir": m.get("workdir") or ""})
             elif t == "session":
+                # skip/limit travel through: a long conversation is read in windows
                 await lk.send({"type": "session_req", "id": self._rid(),
                                "session": str(m.get("id") or m.get("key") or ""),
-                               "max_msgs": m.get("max_msgs") or 60})
+                               "max_msgs": m.get("max_msgs") or 60,
+                               "skip": int(m.get("skip") or 0)})
             else:
                 key = str(m.get("key") or m.get("id") or "")
                 if not key:

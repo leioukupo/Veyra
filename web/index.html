@@ -680,17 +680,49 @@ async function cxOp(action,key){
              :('失败：'+(r.error||'机器没响应')));
   if(r.ok)cxSessions();
 }
+// A long conversation arrives in windows: keep what is on screen in cxOpen and pull
+// the rest on demand, instead of showing the first N and going quiet.
+const cxOpen={};
+async function cxLoad(key,skip){
+  const r=await api('/api/codex/session','POST',{key:key,skip:skip});
+  if(!r.ok)return r;
+  const ses=r.session||{};
+  const ms=Array.isArray(ses.messages)?ses.messages:[];
+  const st=cxOpen[key]||(cxOpen[key]={msgs:[],total:0,has_more:false});
+  st.msgs=(skip>0?st.msgs:[]).concat(ms);
+  st.total=(ses.total==null?st.msgs.length:ses.total);
+  st.has_more=!!ses.has_more;
+  return r;
+}
+function cxRender(key){
+  const box=document.getElementById('cx_s_'+key), st=cxOpen[key];
+  if(!box||!st)return;
+  box.innerHTML=st.msgs.map(m=>'<b>'+escH(m.role==='user'?'用户':(m.role==='tool'?'工具':'codex'))
+    +'</b> '+escH(m.text||'')).join('<br><br>')||'(没有可读的消息)';
+  const left=st.total-st.msgs.length;
+  if(left>0)
+    box.innerHTML+='<br><br><a href="#" data-k="'+escH(key)+'" '
+      +'onclick="cxMore(this.dataset.k);return false">继续加载剩下的 '+left+' 条</a> '
+      +'<span class="dim">（已显示 '+st.msgs.length+' / 共 '+st.total+'）</span>';
+  else if(st.total>0)
+    box.innerHTML+='<br><br><span class="dim">（共 '+st.total+' 条，已全部显示）</span>';
+}
 async function cxSession(key){
   const box=document.getElementById('cx_s_'+key);if(!box)return;
-  if(box.style.display!=='none'){box.style.display='none';return}   // click again closes it
+  if(box.style.display!=='none'){box.style.display='none';delete cxOpen[key];return} // click again closes it
   box.textContent='打开中…';box.style.display='block';
-  const r=await api('/api/codex/session','POST',{key:key});
+  const r=await cxLoad(key,0);
   if(!r.ok){box.textContent='打开失败：'+(r.error||'');return}
-  const ms=Array.isArray((r.session||{}).messages)?r.session.messages:[];
-  box.innerHTML=ms.map(m=>'<b>'+escH(m.role==='user'?'用户':(m.role==='tool'?'工具':'codex'))
-    +'</b> '+escH(m.text||'')).join('<br><br>')
-    +((r.session||{}).truncated?'<br><i>（这个会话更长，只显示了最近若干条）</i>':'')
-    ||'(没有可读的消息)';
+  cxRender(key);
+}
+async function cxMore(key){
+  const st=cxOpen[key], box=document.getElementById('cx_s_'+key);
+  if(!st||!box)return;
+  const was=box.innerHTML;
+  box.innerHTML=was+'<br><br><span class="dim">加载中…</span>';
+  const r=await cxLoad(key,st.msgs.length);
+  if(!r.ok){box.innerHTML=was;toast('加载失败：'+(r.error||''));return}
+  cxRender(key);
 }
 async function cxSend(){
   const q=$('cx_q').value.trim(); const el=$('r_cx');

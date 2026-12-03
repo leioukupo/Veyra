@@ -104,6 +104,10 @@ public class MainActivity extends Activity implements UiHub.Sink {
     /** the machine's own codex history: the list, and one opened conversation */
     private org.json.JSONArray cxSessions;
     private org.json.JSONObject cxSession;
+    /** the open conversation, and how far into it we have read (windows of ~60) */
+    private String cxSessionKey = "";
+    private int cxShown = 0;
+    private boolean cxMore = false, cxMoreBusy = false;
     /** what the middle of the Codex page shows right now: list | detail | stream */
     private String cxView = "list";
     private TextView btnStop, btnReset, btnReplay, btnSend;
@@ -430,6 +434,14 @@ public class MainActivity extends Activity implements UiHub.Sink {
         cxHistList.setOrientation(LinearLayout.VERTICAL);
         cxList.addView(cxHistList, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // a conversation longer than one window keeps loading as you reach the bottom
+        cxList.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (!"detail".equals(cxView) || !cxMore || cxMoreBusy) return;
+            View last = cxHistList.getChildAt(cxHistList.getChildCount() - 1);
+            if (last == null) return;
+            if (last.getBottom() - dp(56) <= cxList.getScrollY() + cxList.getHeight())
+                loadMoreSession();
+        });
 
         FrameLayout cxBody = new FrameLayout(this);
         cxBody.addView(cxStream, new FrameLayout.LayoutParams(
@@ -1251,10 +1263,57 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onGwSession(org.json.JSONObject session) {
-        cxSession = session;
+        int skip = session == null ? 0 : session.optInt("skip");
+        // Only frames this screen asked for. The web page opens conversations through
+        // the same hub, and an unrelated window must not be spliced into what is
+        // displayed here (that is how one answer ended up half old, half new).
+        if (cxSessionKey.isEmpty()) return;
+        if (session == null || session.length() == 0) {
+            if (cxSession != null && cxSession.length() > 0) return;
+            cxSession = session == null ? new org.json.JSONObject() : session;
+            cxShown = 0; cxMore = false; cxMoreBusy = false;
+            cxView = "detail";
+            applyCxView();
+            renderCodexHist();
+            return;
+        }
+        if (skip > 0) {
+            if (!cxMoreBusy || cxSession == null || cxSession.length() == 0) return;
+        } else if (cxSession != null && cxSession.length() > 0) {
+            return;                     // first window of somebody else's request
+        }
+        if (skip > 0 && cxSession != null && cxSession.length() > 0) {
+            // the next window of the conversation already on screen
+            org.json.JSONArray merged = cxSession.optJSONArray("messages");
+            if (merged == null) merged = new org.json.JSONArray();
+            org.json.JSONArray got = session.optJSONArray("messages");
+            if (got != null)
+                for (int i = 0; i < got.length(); i++) merged.put(got.optJSONObject(i));
+            try {
+                cxSession.put("messages", merged);
+                cxSession.put("total", session.optInt("total"));
+                cxSession.put("has_more", session.optBoolean("has_more"));
+                cxSession.put("truncated", session.optBoolean("has_more"));
+            } catch (Exception ignored) {}
+        } else {
+            cxSession = session;
+        }
+        org.json.JSONArray now = cxSession.optJSONArray("messages");
+        cxShown = now == null ? 0 : now.length();
+        cxMore = cxSession.optBoolean("has_more") || cxSession.optBoolean("truncated");
+        cxMoreBusy = false;
         cxView = "detail";
         applyCxView();
         renderCodexHist();
+    }
+
+    /** pull the next window of the open conversation (also what the footer row does) */
+    private void loadMoreSession() {
+        if (cxSessionKey.isEmpty() || !cxMore || cxMoreBusy) return;
+        cxMoreBusy = true;
+        android.util.Log.i("VeyraCx", "load next window skip=" + cxShown
+                + " of " + cxSessionKey);
+        UiHub.cmdGwSession(cxSessionKey, cxShown);
     }
 
     /** one chip per codex agent: tap to route this pen to that machine */
@@ -1347,6 +1406,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private void reloadSessions() {
         cxSessions = null;
         cxSession = null;
+        cxSessionKey = ""; cxShown = 0; cxMore = false; cxMoreBusy = false;
         if (!"stream".equals(cxView)) cxView = "list";
         applyCxView();
         renderCodexHist();
@@ -1367,6 +1427,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private void cxBack() {
         if ("detail".equals(cxView) || "stream".equals(cxView)) {
             cxSession = null;
+            cxSessionKey = ""; cxShown = 0; cxMore = false; cxMoreBusy = false;
             cxView = "list";
             applyCxView();
             renderCodexHist();
@@ -1438,9 +1499,17 @@ public class MainActivity extends Activity implements UiHub.Sink {
             if (msgs == null || msgs.length() == 0)
                 cxHistList.addView(tv("（这个会话里没有可读的消息）",
                         12, DIM, null), lp);
-            if (cxSession.optBoolean("truncated"))
-                cxHistList.addView(tv("（更长：只显示了最近若干条）",
-                        11, DIM, null), lp);
+            int total = cxSession.optInt("total", msgs == null ? 0 : msgs.length());
+            if (cxMore) {
+                // tapping works too, in case the window ends exactly at the fold
+                TextView more = tv("（已显示 " + (msgs == null ? 0 : msgs.length()) + " / 共 "
+                        + total + " 条 · 继续下拉，或点这里加载剩下的）", 11, ACCENT, null);
+                more.setPadding(dp(12), dp(10), dp(12), dp(10));
+                more.setOnClickListener(v -> loadMoreSession());
+                cxHistList.addView(more, lp);
+            } else if (total > 0) {
+                cxHistList.addView(tv("（共 " + total + " 条，已全部显示）", 11, DIM, null), lp);
+            }
             return;
         }
         if (cxSessions == null) {
@@ -1477,6 +1546,8 @@ public class MainActivity extends Activity implements UiHub.Sink {
             row.setOnClickListener(v -> {
                 cxView = "detail";
                 cxSession = null;
+                cxSessionKey = key;
+                cxShown = 0; cxMore = false; cxMoreBusy = false;
                 applyCxView();
                 renderCodexHist();
                 UiHub.cmdGwSession(key);
