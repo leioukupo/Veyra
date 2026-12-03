@@ -75,7 +75,8 @@ public final class UiHub {
         void gwDeny(String id);
         void gwStop();
         void gwReset();
-        void gwReplay();
+        /** read the answer the user is looking at aloud; empty text = whatever the service last heard */
+        void gwReplay(String text);
         /** drive a specific codex machine of the hub's fleet */
         void gwSelect(String agent);
         /** the codex conversations already on the routed machine */
@@ -149,7 +150,7 @@ public final class UiHub {
     public static void cmdGwDeny(String id)        { Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwDeny(id)); }
     public static void cmdGwStop()                 { Cmd c = cmd; if (c != null) MAIN.post(c::gwStop); }
     public static void cmdGwReset()                { Cmd c = cmd; if (c != null) MAIN.post(c::gwReset); }
-    public static void cmdGwReplay()               { Cmd c = cmd; if (c != null) MAIN.post(c::gwReplay); }
+    public static void cmdGwReplay(String text)         { Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwReplay(text)); }
     public static void cmdGwSelect(String a)       { Cmd c = cmd; if (c != null) MAIN.post(() -> c.gwSelect(a)); }
     public static void fireGwSessions(org.json.JSONArray a, int ghosts, int pruned) {
         Sink x = sink; if (x != null) MAIN.post(() -> x.onGwSessions(a, ghosts, pruned));

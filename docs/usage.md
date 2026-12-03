@@ -86,11 +86,16 @@ gateway/start.sh                             # 本机同时跑 hub+agent（本�
 - **笔屏**走 `app/src/com/veyra/pen/Md.java` 的 `toHtml()` + `Html.fromHtml`（标题/粗斜体/列表/链接，
   表格降级成 `a · b` 行）；TextView 光栅化不了 SVG，笔屏只显示占位说明，图在 Web 页看。
   答案区可滚动，「历史 / 清空」按钮也修回可见（之前被 `MATCH_PARENT` 顶出屏幕）。
+- **第 ③ 页的「播报」念的是屏幕上最近的那条回答**：本进程刚收到的 codex 最终回答 → 本进程的 AI 回答 →
+  当前打开的那条 codex 会话的最后一条回复，顺序取第一个非空的；状态行会把要念的原文前 22 字打出来，
+  没配 TTS / 没东西可念也照样写清楚（不会默默没声），正在播报时再按一次 = 打断（「已打断播报」）。
+  「新会话 / 停止 / 切换机器」这类动作回执 8 s 内不会被 10 s 一轮的车队状态推送擦掉。
 - **播报文本先过 `Md.speakable()`**：`**`、`#`、表格线、代码块、SVG 不会被念出来，只念该念的话。
 - **试听**：TTS 行的「试听（笔上朗读）」和答案卡片里的「朗读（笔上）」走 `POST :8080/api/speak {text}`
   （text 为空 = 重播上一条），隔着 frp 隧道就能确认笔上真的出声。
   排查看 `logcat -s TtsEngine:V`：每句 `chunk#N done: … -> …ms`，收尾
-  `stream done: … fed N frames, played N (Ns)` —— **played == fed 才是真播完**；
+  `stream done: … fed N frames, played N (Ns: X s speech + Y s padding)` —— **played == fed 才是真播完**，
+  其中 `padding` 就是塞进时间轴的静音总量（听感上的停顿），一次三句话的回答应该是个位数秒；
   出现 `BUFFER TIMEOUT` / `underrun` 就说明音轨在空转 —— **`played 0` 不是日志误报**：
   2026-12-03 实测过，短回答（≤2.6 s）配上 192 KB 大缓冲时 AudioFlinger 会在 play() 后 ~600 ms
   把轨道摘掉，真的完全不出声；现在缓冲只留 1 s，句间间隙由 `TtsEngine.keepAlive` 补 60 ms 静音桥过去

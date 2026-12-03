@@ -98,6 +98,11 @@ public class TtsEngine {
     /** synthesis in flight, in play order (HTTP mode; guarded by lock) */
     private final Deque<HttpChunk> hq = new ArrayDeque<>();
     private volatile boolean playerOn;
+    /**
+     * Bumped by every resetQueues(): a player loop that belongs to an older take must
+     * stop touching the track, otherwise an interrupt leaves it writing stale audio.
+     */
+    private volatile long ttsGen;
     /** packets dispatched this stream (guarded by lock): #1 stays short, later ones pack */
     private int dispatched;
     /** last synthesis/connection outcome, for the status dot (HTTP mode has no socket) */
@@ -105,7 +110,10 @@ public class TtsEngine {
     private static final class HttpChunk {
         final String text;
         final long t0 = System.currentTimeMillis();
-        final ByteArrayOutputStream buf = new ByteArrayOutputStream(64 * 1024);
+        /** PCM as it arrives: the player consumes these pieces once each, so reading a
+         *  20 s answer no longer copies the whole buffer on every 60 ms tick. */
+        final java.util.ArrayDeque<byte[]> parts = new java.util.ArrayDeque<>();
+        volatile boolean gotPcm;      // first PCM already measured
         volatile boolean done;        // full body read
         volatile boolean failed;      // request died / body not audio
         HttpChunk(String text) { this.text = text; }
@@ -149,6 +157,8 @@ public class TtsEngine {
      * that made sentences stutter and keeps the track scheduled.
      */
     private static final int KEEP_FRAMES = 1440;        // 60 ms of silence at 24 kHz
+    /** how much audio should always be sitting in the track while we wait for a take */
+    private static final int PAD_TARGET_FRAMES = 7200;  // 0.3 s at 24 kHz
     private final Object wlock = new Object();
     private final byte[] silence = new byte[KEEP_FRAMES * 2];
     private volatile long lastWriteAt = 0;
@@ -248,6 +258,7 @@ public class TtsEngine {
     // ---------- internals ----------
 
     private void resetQueues() {
+        ttsGen++;
         synchronized (lock) {
             queue.clear();
             sent.clear();
@@ -379,7 +390,16 @@ public class TtsEngine {
             String url = Ws.http(base).replaceAll("/+$", "") + "/audio/speech";
             for (HttpChunk hc : toSend) synthHttp(hc, url);
         }
-        if (startPlayer) { playerOn = true; io.execute(this::httpPlayer); }
+        if (startPlayer) {
+            // the player loop blocks in writePcm for the whole utterance, so it must not
+            // run on io: while it did, a later pump() queued behind it and the next take's
+            // synthesis was only issued 11 s after the text was ready (keeper meanwhile
+            // fed 11 s of silence into an open track) - observed 2026-12-03
+            playerOn = true;
+            Thread t = new Thread(this::httpPlayer, "tts-player");
+            t.setDaemon(true);
+            t.start();
+        }
         armWatchdog();
         if (drained) {
             if (finished) finishWhenDrained();
@@ -525,8 +545,9 @@ public class TtsEngine {
         }, CHUNK_IDLE_MS / 3, TimeUnit.MILLISECONDS);
     }
 
-    /** Create a track only when there is PCM to feed it. */
-    private void ensureTrack() {
+    /** Create a track only when there is PCM to feed it. Synchronized because the keeper
+     *  (io thread) and the player loop (its own thread) can both arrive here at once. */
+    private synchronized void ensureTrack() {
         if (trackOn) return;
         int minBuf = AudioTrack.getMinBufferSize(OUT_RATE,
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -577,15 +598,38 @@ public class TtsEngine {
     }
 
     /** Blocking write: the AudioTrack buffer paces the network feed for us. */
-    /** keep the track published (and underrun-free) while the next take is coming */
+    /**
+     * Keep the track published (and underrun-free) while the next take is coming. Only
+     * while the player loop is NOT running: the player pads the track itself when it has
+     * nothing to write, and a second writer interleaving 60 ms of silence between the
+     * player's pieces is exactly the mid-sentence stutter this used to cause.
+     */
     private void keepAlive() {
         if (!trackOn || !jobOpen || draining) return;
-        long since = System.currentTimeMillis() - lastWriteAt;
-        if (since > 40) {
-            writePcm(silence);
-            Log.d("TtsEngine", "keeper fed silence (" + since + " ms since the last real write)");
+        if (!playerOn) {
+            long since = System.currentTimeMillis() - lastWriteAt;
+            if (since > 40) {
+                padTrack();
+                Log.d("TtsEngine", "keeper fed silence (" + since + " ms since the last real write)");
+            }
         }
         io.schedule(this::keepAlive, 60, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Top the track up with silence while the next take is still being synthesized. Padding
+     * one 60 ms piece per 60 ms sleep drifts behind the DAC and underruns (measured on the
+     * pen 2026-12-03: BUFFER TIMEOUT ~0.6 s after the track started), so pad against what
+     * is really still queued in the track.
+     */
+    private void padTrack() {
+        for (int i = 0; i < 24; i++) {
+            if (!trackOn || !jobOpen || draining) return;
+            AudioTrack t = track;
+            long head = (t != null && started) ? t.getPlaybackHeadPosition() : 0;
+            if (framesWritten - head >= PAD_TARGET_FRAMES) return;
+            writePcm(silence);
+        }
     }
 
     private void writePcm(byte[] b) {
@@ -630,7 +674,7 @@ public class TtsEngine {
 
     // ---------- OpenAI-compatible synthesis (no GPU: gateway tts-1 etc.) ----------
 
-    /** One POST /audio/speech; the PCM body streams into hc.buf as the gateway synthesizes. */
+    /** One POST /audio/speech; the PCM body streams into the chunk as the gateway synthesizes. */
     private void synthHttp(HttpChunk hc, String url) {
         try {
             ConfigStore cfg = ConfigStore.get(ctx);
@@ -662,12 +706,16 @@ public class TtsEngine {
                         }
                         okio.BufferedSource src = r.body().source();
                         byte[] tmp = new byte[8192];
-                        boolean first = hc.buf.size() == 0;
+                        boolean first = !hc.gotPcm;
                         int n;
                         while ((n = src.read(tmp)) > 0) {
-                            synchronized (hc.buf) { hc.buf.write(tmp, 0, n); }
+                            synchronized (hc.parts) {
+                                hc.parts.add(java.util.Arrays.copyOf(tmp, n));
+                            }
+                            synchronized (lock) { streamBytes += n; }
                             if (first) {
                                 first = false;
+                                hc.gotPcm = true;
                                 lastBad = false;
                                 publishAvail();
                                 long lat = System.currentTimeMillis() - hc.t0;
@@ -699,22 +747,18 @@ public class TtsEngine {
      * so sentence gaps stay near zero even though the gateway synthesizes serially.
      */
     private void httpPlayer() {
+        final long gen = ttsGen;
         try {
             while (true) {
+                if (gen != ttsGen) break;
                 HttpChunk hc;
                 synchronized (lock) { hc = hq.peek(); if (hc == null) break; }
-                int pos = 0;
                 int waited = 0;
                 while (true) {
-                    byte[] tail = null;
-                    int size;
-                    synchronized (hc.buf) {
-                        size = hc.buf.size();
-                        if (size > pos) tail = hc.buf.toByteArray();
-                    }
-                    if (tail != null) {
-                        byte[] fresh = java.util.Arrays.copyOfRange(tail, pos, tail.length);
-                        pos = tail.length;
+                    if (gen != ttsGen) { hc.failed = true; break; }
+                    byte[] fresh;
+                    synchronized (hc.parts) { fresh = hc.parts.poll(); }
+                    if (fresh != null) {
                         writePcm(fresh);
                         if (echoCanceler != null) echoCanceler.tap(fresh);
                         int max = 0;
@@ -725,14 +769,12 @@ public class TtsEngine {
                         }
                         final int amp = max;
                         main.post(() -> cb.onAmplitude(amp));
-                    }
-                    if (hc.failed || hc.done) {
-                        int nowSize;
-                        synchronized (hc.buf) { nowSize = hc.buf.size(); }
-                        if (pos >= nowSize) break;
                         continue;
                     }
-                    if (tail == null) waited += 60;
+                    // nothing buffered: the take is over when the body is read (or died)
+                    if (hc.failed || hc.done) break;
+                    padTrack();             // keep the track live while the gateway synthesizes
+                    waited += 60;
                     if (System.currentTimeMillis() - hc.t0 > CHUNK_IDLE_MS * 4) {
                         Log.w("TtsEngine", "http synth silent: " + abbrev(hc.text));
                         failChunk(hc);
@@ -828,9 +870,14 @@ public class TtsEngine {
         long frames = framesWritten;
         releaseTrack();
         setState("idle");
-        Log.i("TtsEngine", "stream done: " + chunkSeq + " chunk(s), " + streamBytes + " B, fed "
-                + frames + " frames, played " + head + " (" + (head / OUT_RATE) + " s), first "
-                + firstChunkMs + " ms" + (stalled ? "  <-- STALLED: the track stopped consuming" : ""));
+        // how much of the timeline is actual speech and how much is padding silence: that
+        // is the number behind "the answer has pauses in it"
+        long speech = streamBytes / 2;
+        Log.i("TtsEngine", "stream done: " + chunkSeq + " chunk(s), fed " + frames
+                + " frames, played " + head + " (" + (head / OUT_RATE) + " s: "
+                + (speech / OUT_RATE) + " s speech + " + ((head - speech) / OUT_RATE)
+                + " s padding), first " + firstChunkMs + " ms"
+                + (stalled ? "  <-- STALLED: the track stopped consuming" : ""));
     }
 
     private static String abbrev(String s) {

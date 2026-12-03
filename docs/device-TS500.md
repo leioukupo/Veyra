@@ -416,6 +416,19 @@
   `stream done: N chunk(s), … fed 637440 frames, played 637440 (26 s)` —— **played==fed 才是真出声**；
   同时段不应再出现 `BUFFER TIMEOUT` / `releaseBuffer() … underrun`。
   实测（公网 TTS + frp 隧道）：6 句天气回答连续播完 26.5 s，零 underrun，播完 `st_tts` 回 `idle`。
+- **播报「隔十几秒才出声 / 句间静音」的第三个根因（2026-12-03，`TtsEngine.pump/httpPlayer/padTrack`）**：
+  `io` 是**单线程** executor，而播放循环 `httpPlayer()` 里的 `AudioTrack.write()` 是阻塞的、一占就是整条回答的
+  时长 → 期间所有新的 `pump()`（流式回答的下一句、新一轮回答）都排在它后面。实测一轮 AI 回答的 TTS 请求在
+  文本就绪 **11.5 s** 之后才发出，那 11 s keeper 持续往开着的音轨灌静音
+  （`stream done: fed 511199 frames, played 511199 (21 s)`）。现在：播放器跑在独立 `tts-player` 线程上，
+  `ttsGen` 代际号让被打断的旧循环立刻撒手（不再往新会话的音轨写残音），`ensureTrack()` 加锁（keeper 与播放器
+  会同时到达），PCM 从「每 60 ms 复制一次整个缓冲区」改成按到达顺序 poll 小块（20 s 回答原先每跳要拷 ~900 KB），
+  静音补齐改成 **`padTrack()` 按音轨里实际还压着多少帧**决定（目标 0.3 s），keeper 只在播放器不在场时出手 ——
+  两个写入者各灌 60 ms 静音既会在句中插静音（听着像结巴），又追不上 DAC（实测 `BUFFER TIMEOUT` 与
+  `releaseBuffer() … underrun` 各 1 次，发生在 play() 后 ~0.6 s）。
+  改完实测（New API `tts-1`）：三句话 4~5 包并行合成 → `stream done: fed 577920 frames, played 577920
+  (24 s: 24 s speech + 0 s padding)`，`BUFFER TIMEOUT`/`underrun` 0 次、播放期间 keeper 0 跳；短句仍
+  `fed 43200 played 43200 (1 s: 1 s speech + 0 s padding)`；连着两轮 AI 回答不再排队 11 s（第二轮 1.2 s 内出声）。
 - **`POST :8080/api/speak {text}`（Web「试听（笔上朗读）」/ 回答卡片里的「朗读（笔上）」）**：
   把文本直接送去 TTS 引擎播报（text 为空 = 重播上一条），隔着 frp 隧道就能验播报，不必走到笔跟前。
 - **回答渲染（2026-11-07）**：Web「AI 试问」结果不再 `white-space:pre-wrap` 贴原文，改 `mdHtml()` 渲染

@@ -121,6 +121,11 @@ public class MainActivity extends Activity implements UiHub.Sink {
      *  (both are per process, so after an install/restart they start empty -- and
      *  then the button has to say so instead of doing nothing) */
     private String lastCxAnswer = "", lastAiAnswer = "";
+    /** is the speaker busy right now, so the next 「播报」 press means 「打断」 */
+    private boolean ttsOn;
+    /** what the status line would say by itself, and how long an action message owns it */
+    private String cxStatusText = "";
+    private long cxActionUntil;
     /** voice held on the Codex page stays here as text - 「发送」 is what runs it */
     private LinearLayout cxDraftWrap;
     private TextView cxDraftTip, cxDraft;
@@ -1076,7 +1081,8 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onTtsState(String s) {
-        lightDot(dotTts, "speaking".equals(s), false);
+        ttsOn = "speaking".equals(s);
+        lightDot(dotTts, ttsOn, false);
         if (!"speaking".equals(s) && aiState == AiState.SPEAKING) {
             // a call is not over just because one answer finished
             setAiState(callOn ? AiState.LISTENING : AiState.IDLE);
@@ -1145,7 +1151,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         }
         String info = codexInfo == null ? "" : codexInfo;
         if (!gwRouted.isEmpty()) info = info + " @ " + gwRouted;
-        cxState.setText(info.isEmpty() ? label : "Codex: " + info + " · " + label);
+        setCxStatus(info.isEmpty() ? label : "Codex: " + info + " · " + label);
     }
 
     @Override
@@ -1232,21 +1238,60 @@ public class MainActivity extends Activity implements UiHub.Sink {
         if (sc != null) sc.post(() -> sc.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
-    private void setCxState(String s) { cxState.setText(s); }
+    /** a tap did something: this line is the receipt, the fleet status may not eat it */
+    private void setCxState(String s) {
+        cxActionUntil = android.os.SystemClock.uptimeMillis() + 8000;
+        cxState.setText(s);
+    }
 
-    /** 「播报」: read out the last answer, and never fail silently. */
+    /** the standing status: while a receipt is fresh, an unchanged status stays quiet */
+    private void setCxStatus(String s) {
+        if (s.equals(cxStatusText) && android.os.SystemClock.uptimeMillis() < cxActionUntil) return;
+        cxStatusText = s;
+        cxState.setText(s);
+    }
+
+    /** 「播报」: read out the answer that is actually in front of the user. */
     private void speakLast() {
+        if (ttsOn) {                                  // a second press takes the floor back
+            UiHub.cmdGwReplay("");
+            setCxState("已打断播报");
+            return;
+        }
         if (ConfigStore.get(this).ttsBase().isEmpty()) {
             setCxState("TTS 未配置：先在 Web 页填「TTS 服务」，否则没有播报");
             return;
         }
-        if (lastCxAnswer.trim().isEmpty() && lastAiAnswer.trim().isEmpty()) {
-            setCxState("没有可播报的回答：这一版程序里还没跑过 codex 回合，也没问过 AI");
+        String t = pickSpeakText();
+        if (t.isEmpty()) {
+            setCxState("没有可播报的回答：这一屏上没有 codex 回答，也没问过 AI");
             return;
         }
-        UiHub.cmdGwReplay();
-        setCxState(lastCxAnswer.trim().isEmpty() ? "正在播报上一条 AI 回答（再按一次 = 打断）"
-                                                 : "正在播报上一条 codex 回答（再按一次 = 打断）");
+        UiHub.cmdGwReplay(t);
+        String head = t.length() > 22 ? t.substring(0, 22) + "\u2026" : t;
+        setCxState("正在播报（再按一次 = 打断）：" + head.replace('\n', ' '));
+    }
+
+    /**
+     * "The last answer", in the order the user would rank it: the codex reply that just
+     * streamed, the AI answer from the other page, then the last reply of the conversation
+     * opened on this page - a session read back from the machine is an answer too, and
+     * refusing to read that one is exactly the "点了没反应" complaint.
+     */
+    private String pickSpeakText() {
+        if (!lastCxAnswer.trim().isEmpty()) return lastCxAnswer.trim();
+        if (!lastAiAnswer.trim().isEmpty()) return lastAiAnswer.trim();
+        org.json.JSONObject session = cxSession;
+        org.json.JSONArray msgs = session == null ? null : session.optJSONArray("messages");
+        if (msgs != null) {
+            for (int i = msgs.length() - 1; i >= 0; i--) {
+                org.json.JSONObject m = msgs.optJSONObject(i);
+                if (m == null || "user".equals(m.optString("role"))) continue;
+                String t = m.optString("text").trim();
+                if (!t.isEmpty()) return t;
+            }
+        }
+        return "";
     }
 
     @Override
@@ -1263,7 +1308,8 @@ public class MainActivity extends Activity implements UiHub.Sink {
         cxSessions = sessions;
         if (pruned > 0)
             setCxState("已清理 " + pruned + " 条失效会话（记录文件已不在，面板里打不开的那种）");
-        if ("detail".equals(cxView)) return;      // do not yank an open conversation
+        // do not yank an open conversation, nor the live stream page the user just entered
+        if ("detail".equals(cxView) || "stream".equals(cxView)) return;
         cxView = "list";
         applyCxView();
         renderCodexHist();

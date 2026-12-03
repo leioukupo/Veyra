@@ -190,13 +190,15 @@ public class CoreService extends android.app.Service {
             @Override public void gwSelect(String agent) {
                 gw.selectAgent(agent);
             }
-            @Override public void gwReplay() {
+            @Override public void gwReplay(String text) {
                 // a second press cuts the speaker off, like the physical replay key
                 if (tts.isSpeaking()) { dropGeneration(); tts.stop(); return; }
-                String t = lastCodexText == null ? "" : lastCodexText.trim();
+                // the screen knows which answer is on it, so the button says out loud
+                // exactly that text - not whatever this service happens to remember
+                String t = text == null ? "" : text.trim();
+                if (t.isEmpty()) t = lastCodexText == null ? "" : lastCodexText.trim();
                 if (!t.isEmpty()) tts.speak(t);
-                // no codex answer in this process: fall back to the last thing that
-                // was spoken at all (an AI answer), which is what the button implies
+                // nothing to read out: fall back to the last thing that was spoken at all
                 else tts.replay();
             }
         });
