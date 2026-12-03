@@ -210,7 +210,9 @@ cd /root/myrepo && curl -fsSL https://hub.example.com/install-agent.sh | \
 iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-agent.ps1
 .\install-agent.ps1 -Token <AGENT_TOKEN>
 #   后台靠计划任务 VeyraAgent：AtLogOn + 每 5 分钟重复（IgnoreNew）→ 进程被杀也会回来；
-#   实际执行的是 <安装目录>\agent-loop.cmd（隐藏控制台、崩了 5 s 后重启、输出进 agent.log）
+#   实际动作是 wscript.exe //B <安装目录>\agent-hidden.vbs（**无控制台窗口**），它查一遍 WMI
+#   确认没有同 config 的 python 在跑，再隐藏启动 agent-loop.cmd（崩了 5 s 后重启、输出进 agent.log）。
+#   为什么绕这一层：交互式任务跑 cmd.exe 必然带控制台 —— 每 5 分钟重复触发就闪一个黑色命令行窗口
 #   默认 S4U（「无论是否登录都运行」，不存密码）+ **AtStartup** 开机触发器，所以没登录也在跑：
 #     S4U 挂在 **New-ScheduledTaskPrincipal -LogonType S4U** 上，再用 -Principal 交给 Register-ScheduledTask；
 #     Register-ScheduledTask **本身没有 -LogonType**（写了就报「找不到与参数名称 'LogonType' 匹配的参数」、
@@ -322,6 +324,7 @@ wss（钉证书能连、不钉会拒）与 wss 下的完整回合、hub 的 agen
 | Windows 上「必须一直开着那个命令窗口」/ 任务 `State=Running` 但 hub 里看不到机器 | 2026-12-02 之前的 `install-agent.ps1` 直接把 python 挂在任务上：没有日志、窗口一关就断、且旧实例还在时 hub 会在两条同 `agent.id` 的连接间来回切换（看起来就是「手工跑才在线」）。**重跑一行安装**即可：现在生成 `agent-loop.cmd`（重启 + `agent.log`）、注册前会杀掉本目录旧 agent 进程、并加 5 分钟重复触发兜底 |
 | 笔的 Web「Hub 机器」里点「移出名单 / 删除记录」没反应 | 两个独立原因：① 那四个动作没有 try/catch，HTTP 层失败（未鉴权、apk 里还没有这条路由返回 404、hub 不可达）变成**静默的 Promise reject**，看起来就是「点了没反应」—— 现在统一走 `fleetAct()`，失败一定 toast 并在状态行写明原因；② 页面重读的是笔的 WS 推送缓存，而 hub 只在**事件**时推 `agents`，离线条目的「Ns 前」会冻结、笔断线期间的改动也看不见 —— `GET /api/hub/agents` 改成**先向 hub 实时取**（`source:"http"`），失败才回退推送缓存，且 pin/unpin/reject/forget 成功后笔端 `GatewayClient.refreshFleet()` 立刻刷缓存（chip / 监控 / 表格三处一致） |
 | hub 状态页上在线机器没有「移除」入口、点动作整页跳走 | 旧版离线行才有操作列（在线行是空的），链接是裸 `<a href="/api/unpin?...">` 不带 token、点了就把状态页换成一段 JSON。现在三条动作都在页里 fetch 完重绘，在线行也给「移出名单（会立刻踢下线）」，机器名/workdir 走 `esc()` |
+| Windows 桌面上每隔几分钟闪一个黑色命令行窗口（或窗口一直挂着） | 那是 VeyraAgent 任务本身：注册成**交互任务**时，动作 `cmd.exe /c agent-loop.cmd` 一定带控制台窗口，5 分钟重复触发就再弹一个。现在动作换成 `wscript.exe //B agent-hidden.vbs`（window style 0，无控制台）+ VBS 里的单实例守卫（launcher 立刻退出，否则每次重复都会再起一个 agent，两条同 `agent.id` 连接会让 hub 来回换路由）。旧残留直接清：`\.\install-agent.ps1 -Uninstall`，或 `Stop-ScheduledTask VeyraAgent` + `Unregister-ScheduledTask VeyraAgent -Confirm:$false`，再把 `cmd.exe`(`*agent-loop.cmd*`) / `wscript.exe`(`*agent-hidden.vbs*`) / `python.exe`(`*agent.py*`) 三类进程杀掉——**只杀 python 会被 loop 立刻拉回来** |
 | Windows 一行安装报 `New-ScheduledTaskTrigger: 找不到与参数名称 'AtBoot' 匹配的参数`，或 `Register-ScheduledTask: 找不到与参数名称 'LogonType' 匹配的参数`，之后任务没注册、机器还是要手动开着窗口跑 | 两个参数名都不存在：开机触发器是 **`New-ScheduledTaskTrigger -AtStartup`**（没有 `-AtBoot`），登录类型挂在 **`New-ScheduledTaskPrincipal -LogonType S4U`** 上并用 `-Principal` 交给 `Register-ScheduledTask`（该 cmdlet 只有 `-User`/`-Password`，没有 `-LogonType`）。两处都包在 try 里并带降级路径，注册后还会检查是否真有 agent 进程，没有就自动改回交互任务。**重跑一行安装**即可（先 `cd` 到要改的仓库目录） |
 | 归档/删除点了没动静 | 走的是 `session_op` 回执：笔上会 Toast、agent 日志打 `archive/delete session <key> ok`。归档只是移到 `archived_sessions/`（列表里排到最后并标 `已归档`），删除是 `os.remove`，**不可恢复** |
 | Codex 页会话列表是空的 | 列表来自那台机器的 `~/.codex/sessions`（可用 `$CODEX_HOME` 或 agent.config 的 `codex_home` 改位置）；没这个目录就是真没有记录。agent 日志会打 `sessions: N under <路径>` |
