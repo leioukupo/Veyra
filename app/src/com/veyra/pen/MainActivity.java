@@ -1262,34 +1262,46 @@ public class MainActivity extends Activity implements UiHub.Sink {
             setCxState("TTS 未配置：先在 Web 页填「TTS 服务」，否则没有播报");
             return;
         }
-        String t = pickSpeakText();
-        if (t.isEmpty()) {
-            setCxState("没有可播报的回答：这一屏上没有 codex 回答，也没问过 AI");
+        String[] pick = pickSpeakText();               // {which answer, its text}
+        if (pick[1].isEmpty()) {
+            setCxState("detail".equals(cxView)
+                    ? "这条会话里没有可播报的回复（这一屏只读到你的提问 / 工具输出）"
+                    : "没有可播报的回答：这一屏上没有 codex 回答，也没问过 AI（打开一条会话或先跑一轮）");
             return;
         }
-        UiHub.cmdGwReplay(t);
-        String head = t.length() > 22 ? t.substring(0, 22) + "\u2026" : t;
-        setCxState("正在播报（再按一次 = 打断）：" + head.replace('\n', ' '));
+        UiHub.cmdGwReplay(pick[1]);
+        String head = pick[1].length() > 16 ? pick[1].substring(0, 16) + "\u2026" : pick[1];
+        setCxState("正在播报" + pick[0] + "（再按一次 = 打断）：" + head.replace('\n', ' '));
     }
 
     /**
-     * "The last answer", in the order the user would rank it: the codex reply that just
-     * streamed, the AI answer from the other page, then the last reply of the conversation
-     * opened on this page - a session read back from the machine is an answer too, and
-     * refusing to read that one is exactly the "点了没反应" complaint.
+     * Which text 「播报」 means, as {来源说明, 文本}. **The page decides**: an opened
+     * conversation is read from that conversation - keeping a process-wide "last answer"
+     * first meant switching conversations still read out the same old sentence (reported
+     * 2026-12-03). Only the live stream / list pages fall back to what this process just
+     * received.
      */
-    private String pickSpeakText() {
-        if (!lastCxAnswer.trim().isEmpty()) return lastCxAnswer.trim();
-        if (!lastAiAnswer.trim().isEmpty()) return lastAiAnswer.trim();
-        org.json.JSONObject session = cxSession;
+    private String[] pickSpeakText() {
+        if ("detail".equals(cxView)) {
+            String t = lastReplyText(cxSession);
+            // an open conversation with no readable reply says so; it must not silently
+            // read some unrelated answer from earlier in this process
+            return t.isEmpty() ? new String[]{"", ""} : new String[]{"这条会话的最后一条回复", t};
+        }
+        if (!lastCxAnswer.trim().isEmpty()) return new String[]{"上一条 codex 回答", lastCxAnswer.trim()};
+        if (!lastAiAnswer.trim().isEmpty()) return new String[]{"上一条 AI 回答", lastAiAnswer.trim()};
+        return new String[]{"", ""};
+    }
+
+    /** the last codex/assistant reply of a conversation window read back from the machine */
+    private static String lastReplyText(org.json.JSONObject session) {
         org.json.JSONArray msgs = session == null ? null : session.optJSONArray("messages");
-        if (msgs != null) {
-            for (int i = msgs.length() - 1; i >= 0; i--) {
-                org.json.JSONObject m = msgs.optJSONObject(i);
-                if (m == null || "user".equals(m.optString("role"))) continue;
-                String t = m.optString("text").trim();
-                if (!t.isEmpty()) return t;
-            }
+        if (msgs == null) return "";
+        for (int i = msgs.length() - 1; i >= 0; i--) {
+            org.json.JSONObject m = msgs.optJSONObject(i);
+            if (m == null || "user".equals(m.optString("role"))) continue;
+            String t = m.optString("text").trim();
+            if (!t.isEmpty()) return t;
         }
         return "";
     }
