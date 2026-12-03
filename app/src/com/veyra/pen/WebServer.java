@@ -809,8 +809,11 @@ public class WebServer {
             AiClient client = ai;
             if (client == null) return r.put("ok", false).put("detail", "AI 客户端未就绪");
             int n = AiClient.staticHistory().size();
+            // only the pen's own copy (chat log + AI context): no MCP call on this path,
+            // so the model's long-term memory on the MCP server is never touched here
             client.clearHistory();
-            r.put("ok", true).put("cleared", n).put("detail", n + " 条已清空");
+            r.put("ok", true).put("cleared", n)
+                    .put("detail", n + " 条已清空（笔上记录 + AI 上下文；MCP 记忆未动）");
         } catch (Exception e) {
             try { r.put("ok", false).put("detail", "异常: " + e.getMessage()); } catch (Exception ignored) {}
         }

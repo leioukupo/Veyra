@@ -140,7 +140,7 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <input type="text" id="ask_q" placeholder="例如：查一下南京今天的天气（走真实 MCP，不带语音历史、不写入历史、不播报）"
       onkeydown="if(event.key==='Enter')askTest()">
     <button class="btn ac" onclick="askTest()">试问</button>
-    <button class="btn test" onclick="clearHist()">清空全部对话（记忆+记录）</button>
+    <button class="btn test" onclick="clearHist()">清空对话记录（AI 上下文 + 笔上记录）</button>
     <span class="res" id="r_ask"></span></div>
   <div id="ask_out" style="margin:4px 0"></div>
   <div class="row"><label>Codex Hub</label>
@@ -315,9 +315,10 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
 <h2>对话记录（笔上所有对话：语音 / 网页 / Codex）</h2>
 <div class="card">
   <div class="row"><button class="btn ac" onclick="loadHist(true)">刷新</button>
-    <button class="btn test" onclick="clearHist()">清空全部对话（记忆+记录）</button>
+    <button class="btn test" onclick="clearHist()">清空对话记录（AI 上下文 + 笔上记录）</button>
     <span class="res" id="r_hist"></span>
-    <span class="tips">笔屏顶部下滑也能看到同一份记录；这里保留最近 100 轮，AI 的上下文仍是最近 20 轮</span></div>
+    <span class="tips">笔屏顶部下滑也能看到同一份记录；这里保留最近 100 轮，AI 的上下文仍是最近 20 轮。
+      「清空」只清这两样，<b>不碰 MCP 长期记忆</b>，也不碰机器上 codex 的会话文件</span></div>
   <div id="hist_out" class="hist"><span class="tips">加载中…</span></div>
 </div>
 
@@ -593,6 +594,10 @@ async function askTest(){
     '<div class="md">'+mdHtml(LAST_ANSWER)+'</div></div>';
 }
 async function clearHist(){
+  // 名字里的「记忆」只指笔上这份副本：MCP 长期记忆（Nocturne / mcphub）完全不经这条路径
+  if(!confirm('清空笔上的对话记录？\n\n会清掉：\n · 笔上对话记录（语音 / 网页 / Codex，最近 100 轮）\n'
+    +' · AI 的上下文（最近 20 轮 —— 之前问过的它就忘了）\n\n不会动：\n · MCP 长期记忆（这条路径不调用任何 MCP 工具）\n'
+    +' · 机器上 codex 自己的会话文件\n\n不可撤销。'))return;
   const el=$('r_ask');el.className='res';el.textContent='清空中…';
   const r=await api('/api/history_clear','POST',{});
   el.className='res '+(r.ok?'ok':'bad');

@@ -160,6 +160,17 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
   （实测 `LONGPRESS fired pending=4` → `st_call=on`；`60 ms` 那次走的是短按打断，`st_call` 不变）。
 - 调门限用的实测量在 `/api/metrics`：`st_call`、`call_level`、`call_floor`、`call_threshold`。
 
+## 对话记录 / 「清空」到底清了什么
+
+- Web 页的 **`清空对话记录（AI 上下文 + 笔上记录）`** 走 `POST /api/history_clear` →
+  `WebServer.clearHistory()` → `AiClient.clearHistory()`，只清两份**本地副本**：
+  `HISTORY`（AI 上下文，最近 20 轮）和 `LOG`（笔上对话记录，最近 100 轮；笔屏顶部下滑看到的是同一份）。
+- **不调用任何 MCP 工具**：整个 App 里唯一发起 MCP 工具调用的地方是
+  `AiClient.finishRound` 里的 `mcp.call(...)`（模型在回合中自己请求工具时）。所以 MCP 那侧的长期记忆
+  （Nocturne / mcphub）不会因为点这个按钮被清掉 —— 要改它只能让模型调它的记忆工具，或在 MCP 侧操作。
+- 也不碰机器上 codex 的会话文件（那些要走第③页的长按归档/删除，真落在那台机器上）。
+- 按下去会先弹确认，正文里写清「会清掉 / 不会动」两栏；接口回执也带「MCP 记忆未动」。
+
 ## AI 思考强度 / MCP 排错
 
 - **思考强度**（`ai_reasoning`）：Web 页 AI 卡片下拉，`跟随模型 / 无思考 / 极简 / 低 / 中 / 高 / 极高`；
