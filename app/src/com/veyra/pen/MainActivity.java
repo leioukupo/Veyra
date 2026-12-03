@@ -117,6 +117,10 @@ public class MainActivity extends Activity implements UiHub.Sink {
     /** what the middle of the Codex page shows right now: list | detail | stream */
     private String cxView = "list";
     private TextView btnStop, btnReset, btnReplay, btnSend;
+    /** what 「播报」 should read out: the last codex answer, else the last AI answer
+     *  (both are per process, so after an install/restart they start empty -- and
+     *  then the button has to say so instead of doing nothing) */
+    private String lastCxAnswer = "", lastAiAnswer = "";
     /** voice held on the Codex page stays here as text - 「发送」 is what runs it */
     private LinearLayout cxDraftWrap;
     private TextView cxDraftTip, cxDraft;
@@ -430,6 +434,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
         cxStream = new ScrollView(this);
         cxStream.setFillViewport(true);
         cxOutput = tv("", 13, TX, Typeface.MONOSPACE);
+        cxOutput.setHint("（这里显示 codex 的实时输出：长按 菜单键(203) 说指令，或点底部「发送」）");
         cxOutput.setPadding(dp(12), dp(8), dp(12), dp(8));
         cxOutput.setLineSpacing(dp(4), 1f);
         cxStream.addView(cxOutput, new ScrollView.LayoutParams(
@@ -490,15 +495,24 @@ public class MainActivity extends Activity implements UiHub.Sink {
         btnReplay = button("播报");
         btnSend = button("发送");
         btnSend.setTextColor(ACCENT);
-        btnStop.setOnClickListener(v -> UiHub.cmdGwStop());
+        btnStop.setOnClickListener(v -> {
+            UiHub.cmdGwStop();
+            setCxState("已请求停止当前回合");
+        });
         btnReset.setOnClickListener(v -> {
             UiHub.cmdGwReset();
             codexOut.setLength(0);
             codexKind = null;
+            lastCxAnswer = "";
+            // the reset only lands where the user can see it if the live stream is
+            // what is on screen -- from the session list it looked like a dead button
+            cxView = "stream";
+            applyCxView();
             renderCodexOutput();
-            setCxState("新会话已建立（下一次指令生效）");
+            setDraft(null, "");
+            setCxState("新会话已建立（下一条指令起用新会话）— 长按 203 说指令");
         });
-        btnReplay.setOnClickListener(v -> UiHub.cmdGwReplay());
+        btnReplay.setOnClickListener(v -> speakLast());
         btnSend.setOnClickListener(v -> sendDraft());
         for (TextView b : Arrays.asList(btnStop, btnReset, btnReplay, btnSend)) {
             b.setGravity(Gravity.CENTER);
@@ -1095,6 +1109,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onAiDone(String full) {
+        if (full != null && !full.trim().isEmpty()) lastAiAnswer = full;
         if (aiState == AiState.SPEAKING) {
             // stay until TTS finishes (onTtsState flips to idle)
         } else if (aiState == AiState.THINKING || aiState == AiState.LISTENING) {
@@ -1188,6 +1203,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
     @Override
     public void onGwFinal(String text) {
         if (text == null || text.isEmpty()) return;
+        lastCxAnswer = text;
         codexOut.append("== 回答 ==\n").append(text).append("\n");
         renderCodexOutput();
     }
@@ -1217,6 +1233,21 @@ public class MainActivity extends Activity implements UiHub.Sink {
     }
 
     private void setCxState(String s) { cxState.setText(s); }
+
+    /** 「播报」: read out the last answer, and never fail silently. */
+    private void speakLast() {
+        if (ConfigStore.get(this).ttsBase().isEmpty()) {
+            setCxState("TTS 未配置：先在 Web 页填「TTS 服务」，否则没有播报");
+            return;
+        }
+        if (lastCxAnswer.trim().isEmpty() && lastAiAnswer.trim().isEmpty()) {
+            setCxState("没有可播报的回答：这一版程序里还没跑过 codex 回合，也没问过 AI");
+            return;
+        }
+        UiHub.cmdGwReplay();
+        setCxState(lastCxAnswer.trim().isEmpty() ? "正在播报上一条 AI 回答（再按一次 = 打断）"
+                                                 : "正在播报上一条 codex 回答（再按一次 = 打断）");
+    }
 
     @Override
     public void onGwAgents(org.json.JSONArray agents, String routed, org.json.JSONArray pending) {

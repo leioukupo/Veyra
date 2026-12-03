@@ -91,8 +91,11 @@ gateway/start.sh                             # 本机同时跑 hub+agent（本�
   （text 为空 = 重播上一条），隔着 frp 隧道就能确认笔上真的出声。
   排查看 `logcat -s TtsEngine:V`：每句 `chunk#N done: … -> …ms`，收尾
   `stream done: … fed N frames, played N (Ns)` —— **played == fed 才是真播完**；
-  出现 `BUFFER TIMEOUT` / `underrun` 就说明音轨在空转（根因与修法见
-  [docs/device-TS500.md](device-TS500.md) 的“当前开发态”）。
+  出现 `BUFFER TIMEOUT` / `underrun` 就说明音轨在空转 —— **`played 0` 不是日志误报**：
+  2026-12-03 实测过，短回答（≤2.6 s）配上 192 KB 大缓冲时 AudioFlinger 会在 play() 后 ~600 ms
+  把轨道摘掉，真的完全不出声；现在缓冲只留 1 s，句间间隙由 `TtsEngine.keepAlive` 补 60 ms 静音桥过去
+  （根因与修法见 [device-TS500.md](device-TS500.md)）。量 HAL 真播了多久可以用
+  `dumpsys media.audio_flinger | grep framesWritten` 前后差 ÷ 44100。
 
 ## 按键（203 = 菜单键）
 

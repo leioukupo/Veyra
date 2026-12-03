@@ -125,6 +125,35 @@ public class TtsEngine {
     private volatile boolean streamOpen;   // beginStream()..endStream() window
     private volatile boolean finished;     // no more text will be queued
     private volatile String lastText = "";
+    /**
+     * The track is created stopped and only started once some PCM is queued.
+     * play() on an empty 192 KB buffer makes AudioFlinger's mixer pull, find
+     * nothing, and drop the track from its active list ~600 ms later
+     * (logcat: "BUFFER TIMEOUT: remove(4096) from active list"); a short sentence
+     * then never reaches the DAC at all -- getPlaybackHeadPosition() stays 0 and
+     * 播报/回答 sounds dead, while a long one (still streaming when the timer
+     * fires) plays fine. Observed on the pen 2026-12-03.
+     */
+    private static final int PREBUFFER_FRAMES = 7200;   // 0.3 s at 24 kHz
+    private boolean started = false;
+    private int bufFrames = 0;
+    /**
+     * A MODE_STREAM track is only kept in AudioFlinger's active list while the client
+     * keeps publishing: with a 192 KB buffer a short sentence is published in one go,
+     * nothing follows, and ~600 ms later the mixer drops it
+     * ("BUFFER TIMEOUT: remove(4096) from active list") -- head position stays 0 and
+     * the sentence is simply not heard (measured 2026-12-03: <=2.6 s answers silent,
+     * >=7 s answers fine). So the device buffer stays modest and the cushion is made
+     * in software: while one utterance is still waiting for the next synthesized take,
+     * the keeper feeds the track real-time silence, which both prevents the underrun
+     * that made sentences stutter and keeps the track scheduled.
+     */
+    private static final int KEEP_FRAMES = 1440;        // 60 ms of silence at 24 kHz
+    private final Object wlock = new Object();
+    private final byte[] silence = new byte[KEEP_FRAMES * 2];
+    private volatile long lastWriteAt = 0;
+    private volatile boolean jobOpen = false;
+    private volatile boolean draining = false;
     private volatile String state = "idle";
 
     // per-stream bookkeeping (drain detection + the summary log)
@@ -513,25 +542,32 @@ public class TtsEngine {
         // sessionId 0 => let AudioFlinger allocate a fresh audio session
         // (-1 is invalid and throws IllegalArgumentException on 8.1)
         if (echoCanceler != null) echoCanceler.beginRefSession();
-        // 32 KB was only 0.68 s of 24k mono: one slow synthesis round trip (3-4 s on the
-        // gateway) drained the device buffer and AudioTrack restarted mid-sentence
-        // ("disabled due to previous underrun") - that is the stutter the user hears.
-        // 192 KB = ~4 s of cushion.
-        int bufBytes = Math.max(minBuf * 4, 192 * 1024);
+        // 1 s of device buffer. It used to be 192 KB (~4 s) to survive a slow
+        // synthesis round trip, but that is exactly what made short answers play
+        // nothing at all; the gap is bridged by the keeper instead.
+        int bufBytes = Math.max(minBuf * 4, OUT_RATE * 2);
+        bufFrames = bufBytes / 2;
         track = new AudioTrack(aa, fmt, bufBytes, AudioTrack.MODE_STREAM, 0);
         track.setVolume(1.0f);
         framesWritten = 0;
         lastHead = 0;
         lastAdvanceAt = System.currentTimeMillis();
-        track.play();
+        started = false;              // play() comes after the first PCM is queued
+        jobOpen = true;
+        draining = false;
+        lastWriteAt = System.currentTimeMillis();
         trackOn = true;
-        Log.i("TtsEngine", "track on (" + bufBytes + " B, ~" + (bufBytes / 48000) + " s cushion)");
+        io.schedule(this::keepAlive, 60, TimeUnit.MILLISECONDS);
+        Log.i("TtsEngine", "track ready (" + bufBytes + " B, "
+                + (bufBytes / (OUT_RATE * 2)) + " s buffer)");
     }
 
     private void releaseTrack() {
         AudioTrack t = track;
         track = null;
         trackOn = false;
+        started = false;
+        jobOpen = false;
         framesWritten = 0;
         if (t != null) {
             try { t.stop(); } catch (Exception ignored) {}
@@ -541,21 +577,55 @@ public class TtsEngine {
     }
 
     /** Blocking write: the AudioTrack buffer paces the network feed for us. */
+    /** keep the track published (and underrun-free) while the next take is coming */
+    private void keepAlive() {
+        if (!trackOn || !jobOpen || draining) return;
+        long since = System.currentTimeMillis() - lastWriteAt;
+        if (since > 40) {
+            writePcm(silence);
+            Log.d("TtsEngine", "keeper fed silence (" + since + " ms since the last real write)");
+        }
+        io.schedule(this::keepAlive, 60, TimeUnit.MILLISECONDS);
+    }
+
     private void writePcm(byte[] b) {
         try {
             if (!trackOn) ensureTrack();
             AudioTrack t = track;
             if (t == null || !trackOn) return;
             int off = 0;
+            synchronized (wlock) {
             while (off < b.length) {
-                int n = t.write(b, off, b.length - off);
+                // while stopped the buffer is the only thing that can accept data,
+                // so never ask for more than fits: a blocking write with nobody
+                // consuming would hang the feed thread
+                int want = b.length - off;
+                if (!started) {
+                    if (framesWritten >= PREBUFFER_FRAMES) { startTrack(); continue; }
+                    int room = bufFrames - (int) framesWritten - 2400;
+                    if (room <= 0) { startTrack(); continue; }
+                    want = Math.min(want, room * 2);
+                }
+                int n = t.write(b, off, want);
                 if (n <= 0) break;
                 off += n;
                 framesWritten += n / 2;
+                lastWriteAt = System.currentTimeMillis();
+            }
             }
         } catch (Exception e) {
             Log.w("TtsEngine", "write", e);
         }
+    }
+
+    /** Start the (already prebuffered) track exactly once. */
+    private void startTrack() {
+        if (started) return;
+        AudioTrack t = track;
+        if (t == null) return;
+        started = true;
+        try { t.play(); } catch (Exception ignored) {}
+        Log.i("TtsEngine", "track started with " + framesWritten + " frames prebuffered");
     }
 
     // ---------- OpenAI-compatible synthesis (no GPU: gateway tts-1 etc.) ----------
@@ -671,7 +741,7 @@ public class TtsEngine {
                     Thread.sleep(60);
                 }
                 if (waited > 300) Log.i("TtsEngine", "http gap after chunk#" + chunkSeq
-                        + ": waited " + waited + " ms for the next take (buffer ~4 s)");
+                        + ": waited " + waited + " ms for the next take (keeper bridges it)");
                 synchronized (lock) { if (!hq.isEmpty() && hq.peek() == hc) hq.poll(); }
                 // a slot just freed: pull the next pack in now, otherwise queued text waits
                 // for the whole stream to drain and the player runs dry (observed 2026-12-02:
@@ -728,6 +798,10 @@ public class TtsEngine {
 
     /** Everything sent: let the tail play out, then release. */
     private void finishWhenDrained() {
+        startTrack();                 // a text shorter than the prebuffer still has to play
+        jobOpen = false;              // no more keeper silence: let the tail drain out
+        if (draining) return;         // one drain pass per utterance
+        draining = true;
         io.execute(() -> checkDrained(0));
     }
 

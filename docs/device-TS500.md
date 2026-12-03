@@ -398,6 +398,20 @@
      现在音轨**在第一个 PCM 字节才创建**，`getPlaybackHeadPosition() >= framesWritten` 立刻释放；
      AI 工具轮次空档 >2.5 s 也主动释放、下一句重建（`ensureTrack` 里顺带重置 AEC 参考会话）。
   3. 播报文本先过 `Md.speakable()`：`**` `#` `|` 表格线、``` ``` ``` 代码块、`<svg>` 都不再被念出来。
+- **短句播报「完全没声」的真因（2026-12-03 查清，`TtsEngine.ensureTrack/writePcm/keepAlive`）**：
+  为了给句间间隙垫底，AudioTrack 缓冲曾放大到 **192 KB（≈4 s @24k mono）**，结果**短回答反而一句都不出声**：
+  数据一次性写进大缓冲后客户端不再发布，mixer 在 play() 后 ~600 ms 把这条轨道移出活动列表
+  （`BUFFER TIMEOUT: remove(4096) from active list`），`getPlaybackHeadPosition()` 永远 0，
+  `fed 29760~61440 frames, played 0` —— 这不是日志误报，是真的没出声（同段文字改成 32 KB/48 KB 缓冲后
+  `played == fed`，且 `BUFFER TIMEOUT` 计数 0；对照 `dumpsys media.audio_flinger` 的 `framesWritten`
+  增量能直接量出 HAL 到底播了多久，2.5 s 的句子对应 0 帧、7 s 的句子对应完整时长）。
+  **现在的做法**：设备缓冲只留 **1 s**（`minBuf*4` 与 `OUT_RATE*2` 取大），句间间隙由 **keeper** 补：
+  一条播报没结束前，若 40 ms 内没有真 PCM 就写 60 ms 静音（`keepAlive`，60 ms 一跳），
+  既保证持续发布（不会被摘出活动列表）又不会 underrun；另外 `play()` 改在**预灌 ≥0.3 s PCM 之后**才调
+  （`startTrack()`，短于预灌量也在 `finishWhenDrained()` 里补一次 play），并且写轨统一加锁串行。
+  实测（公网网关 TTS）：短句 `fed 43680 played 43680`、长句 `fed 210240 played 210240 (8 s)`、
+  两句之间实测等待 2.04~2.22 s 由 keeper 跨过，`BUFFER TIMEOUT` 0 次、`previous underrun` 0 次；
+  codex 短回答自动播报与「播报」键重播都 `played == fed`（之前正是这批 ≤2.6 s 的回答全哑）。
   验证口径：`logcat -s TtsEngine:V` 每句打 `chunk#N done: … -> …ms`，收尾打
   `stream done: N chunk(s), … fed 637440 frames, played 637440 (26 s)` —— **played==fed 才是真出声**；
   同时段不应再出现 `BUFFER TIMEOUT` / `releaseBuffer() … underrun`。
