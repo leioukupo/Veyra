@@ -501,10 +501,30 @@ async def run():
               [m["role"] for m in w2.get("messages") or []])
         await pen.send(type="session", id=key, max_msgs=4, skip=4)
         w3 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        n_ses = pen.count_of("session")
         check("the last window reports nothing more to load",
               [m["role"] for m in w3.get("messages") or []] == ["assistant"]
               and w3.get("skip") == 4 and not w3.get("has_more"),
               {k: w3.get(k) for k in ("skip", "count", "total", "has_more")})
+        # opening a conversation lands on its NEWEST part (skip < 0 = last window),
+        # and earlier windows are pulled by scrolling up
+        await pen.send(type="session", id=key, max_msgs=4, skip=-1)
+        t1 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        check("skip=-1 returns the LAST window and says there is more before it",
+              [m["role"] for m in t1.get("messages") or []]
+              == ["tool", "tool", "tool", "assistant"]
+              and t1.get("skip") == 1 and t1.get("total") == 5
+              and t1.get("has_before") and not t1.get("has_more"),
+              {k: t1.get(k) for k in ("skip", "count", "total", "has_before", "has_more")})
+        n_ses = pen.count_of("session")
+        await pen.send(type="session", id=key, max_msgs=4, skip=0)
+        t2 = (await pen.expect_next("session", n_ses)).get("session") or {}
+        check("an earlier window keeps the same title and total",
+              [m["role"] for m in t2.get("messages") or []]
+              == ["user", "tool", "tool", "tool"]
+              and not t2.get("has_before") and t2.get("total") == 5
+              and t2.get("title") == t1.get("title"),
+              [m["role"] for m in t2.get("messages") or []])
         # ---- archive / delete a conversation, executed on that machine
         home = os.path.join(TMP, "codexhome")
         sess_key = [r for r in rows if str(r.get("title", "")).startswith("把 README")][0]["key"]

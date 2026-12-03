@@ -55,7 +55,7 @@ hub→agent 的请求带 id 并有超时（beszel 的 request manager）、hub �
 ```
 pen → hub : hello{token?,agent?} | select{agent} | run{text}
             | approve{id} | deny{id} | stop | reset
-            | sessions{limit} | session{id, skip, max_msgs}
+            | sessions{limit} | session{id, skip, max_msgs}   # skip<0 = 最后一段
             | session_archive{key} | session_del{key}
 hub → pen : hello_ok{codex,mode,agent,agents[],pending[]}
             | agents{agents[],pending[],agent}
@@ -71,10 +71,12 @@ hub → pen : hello_ok{codex,mode,agent,agents[],pending[]}
   笔上的 chips 高亮、会话列表读的是哪台机器，都跟着它走。
 - `sessions{limit}` / `session{id, skip, max_msgs}` 是只读查询：hub 转给路由的 agent，对方读
   `~/.codex/sessions`（或 `codex_home`）并用 `sessions` / `session` 事件回。
-  **长会话按窗口读**：一次最多 400 条（笔上默认 60），回包带 `skip / count / total / has_more`，
-  笔上第③页滚到底、或网页点「继续加载剩下的 N 条」，就用 `skip = 已显示条数` 再要下一窗；
-  `total` 是整个会话的条数，所以界面能说「已显示 60 / 共 1604 条」而不是含糊的「只显示了若干条」。
-  标题取第一条 user 消息，不随窗口移动（`first_user`）。
+  **长会话按窗口读**：一次最多 400 条（笔上默认 60），回包带 `skip / count / total / has_before / has_more`。
+  **`skip < 0` 表示「取最后 `max_msgs` 条」**（agent 用环形缓冲，仍然单遍扫描），打开会话就该用它——
+  聊天从最新一段读起；回包里的 `skip` 是绝对下标，界面立刻能写「已显示 1545-1604 / 共 1604 条」。
+  之后**往上滑**要更早的窗（`skip = 已显示第一条 - 窗口大小`），只有会话在期间又变长时才往下补（`skip = 末尾`）。
+  每边给的都是整窗，**可能和已显示区间重叠**，客户端要按索引裁切（只接没显示过的部分），
+  首尾直接相连就会出现 `m0..m3,m1..m8` 这种重复。标题取第一条 user 消息（`first_user`），不随窗口移动。
 - `session_archive{key}` / `session_del{key}` 让那台机器自己动文件：归档 = 移到
   `archived_sessions/`（保留日期子路径，仍可列出并标 `archived`），删除 = 直接删掉，
   **不可恢复**。结果用 `session_op{op,key,ok,error,agent}` 回执；`key` 必须是该目录内的
@@ -298,7 +300,7 @@ iwr https://hub.example.com/install-agent.ps1 -UseBasicParsing -OutFile install-
 | 网页「Hub 机器」卡（`GET /api/hub/agents`） | 列出 hub 上每台机器（在线/忙/离线、workdir、codex 版本、load/盘），单选切驱动（`POST /api/hub/select`，同时写 `gateway_agent`）；待批准的就地「批准/忽略」，离线的可「重新批准/删除记录」 |
 | 笔屏第 3 页顶部的机器 chips | 点一下切机器；黄色 `待批准 xxx` chip 点一下就是批准 |
 | 对话记录（`GET /api/history` + 笔屏第 ② 页下滑抽屉） | **只放与 AI 助手的对话**（语音、网页两个入口），最近 100 轮；模型上下文仍是最近 20 轮（`veyra_ai.xml` 的 `log` / `history`）；升级时旧 `history` 自动种进 `log`，早先误写进去的 `codex@` 行会被清掉 |
-| Codex 页（笔屏第 ③ 页）中部 | **那台机器上 codex 已有的会话列表**（时间 / 标题 / 轮数 / 工具次数 / cwd），点一条展开它的完整对话；**长按**一条弹出菜单「归档 / 删除」，改动真的落在那台机器上（删除不可恢复，笔上先二次确认）；点顶部机器 chip 同时切驱动 + 切会话列表；有 run 在跑时自动切到实时输出 |
+| Codex 页（笔屏第 ③ 页）中部 | **那台机器上 codex 已有的会话列表**（时间 / 标题 / 轮数 / 工具次数 / cwd），点一条展开它的完整对话——**打开直接停在最新一段**（自动滚到底），往上滑到顶自动加载更早的一段（顶部有「↑ 还有更早的 N 条」可点），窗口按索引裁切不会重复，标题行写「已显示 1545-1604 / 共 1604 条」；**长按**一条弹出菜单「归档 / 删除」，改动真的落在那台机器上（删除不可恢复，笔上先二次确认）；点顶部机器 chip 同时切驱动 + 切会话列表；有 run 在跑时自动切到实时输出 |
 | 第 ③ 页顶部 bar | 只有两个按钮：**最左 `刷新`**（重取那台机器的会话列表）、**最右 `返回`**（逐级退：会话详情 → 列表 → 第 ② 页）。没有「实时输出」切换按钮，也没有会话计数 |
 | 第 ③ 页底部一行（四个键） | `停止` / `新会话` / `播报`（念上一条 codex 回答）/ `发送`（把草稿框里的话交给 codex）。没有批准/拒绝键 |
 | 第 ③ 页长按 203 = 在本页聆听 | 不跳到 AI 页：聆听中/实时字幕显示在底部的**草稿框**里，说完（松手后静音自动收尾，或再长按一次 203）文字停在那里，**点「发送」才真的 run**。没说内容 → 提示「没听到什么」；空草稿点发送 → 提示「没有可发送的内容」 |

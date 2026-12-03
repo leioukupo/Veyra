@@ -65,7 +65,7 @@ gateway/start.sh                             # 本机同时跑 hub+agent（本�
 | Codex Hub | `https://hub.example.com` + `Hub 令牌`（已部署）+ 选 `pve-codex` | 笔只连云 hub（443/TLS，复用泛域名证书）；codex 机器**反连**它；手机热点 fake-ip 会劫持 DNS → 配 `DNS 覆盖=hub.example.com=203.0.113.20`，见 docs/gateway-hub-agent.md |
 | Hub 机器 | 网页卡里单选切要驱动的 codex 机器；待批准的就地点「批准」 | 一个 hub 挂多台 codex（`/api/hub/agents`、`/api/hub/select`、`/api/hub/pin`）；笔屏第 3 页 chips 同效 |
 | 对话记录 | `GET /api/history` + 笔屏第 ② 页下滑抽屉 | **只是与 AI 助手的对话**（语音 / 网页），100 轮 |
-| Codex 会话历史 | 笔屏第 ③ 页中部（**长按**=归档/删除）、网页「Codex 会话」卡（`POST /api/codex/sessions`、`/api/codex/archive`、`/api/codex/delete`） | **读自己：那台机器上 codex 已有的会话列表**（`~/.codex/sessions`），点开看完整对话；**长的会话按窗口读**（笔上滚到底自动续拉，网页点「继续加载剩下的 N 条」，显示「已显示 N / 共 T 条」）；点顶部机器 chip 同时切机器与切历史；归档/删除**真的落在那台机器的文件上**（归档移到 `archived_sessions/`，删除不可恢复） |
+| Codex 会话历史 | 笔屏第 ③ 页中部（**长按**=归档/删除）、网页「Codex 会话」卡（`POST /api/codex/sessions`、`/api/codex/archive`、`/api/codex/delete`） | **读自己：那台机器上 codex 已有的会话列表**（`~/.codex/sessions`），点开看完整对话；**长的会话按窗口读**：打开直接停在**最新一段**（笔上自动滚到底），往上滑加载更早的，网页点「加载更早的 N 条」；标头写「已显示 1545-1604 / 共 1604 条」；点顶部机器 chip 同时切机器与切历史；归档/删除**真的落在那台机器的文件上**（归档移到 `archived_sessions/`，删除不可恢复） |
 | Codex 页操作 | 顶栏 `刷新`（最左）/ `返回`（最右，详情→列表→AI 页逐级退）；底栏一行四键 `停止` / `新会话` / `播报` / `发送` | **第 ③ 页长按 203 原地聆听**（不跳页）：说的话进底部草稿框，**点「发送」才交给 codex**；没有批准/拒绝键 —— 车队默认 `sandbox=danger-full-access` + `approval=never`，真出现审批说明那台机器没开完全访问，笔自动拒绝并提示去改它的 `~/.codex/config.toml` |
 
 - 第 ② 页顶部状态灯（ASR / TTS / AI / GW）后面是**实时电量** `xx%`：灯色即状态 —— 充电中蓝、≥40% 绿、20–39% 黄、<20% 红；读的是 sticky `ACTION_BATTERY_CHANGED`，注册当场就有第一个值，之后随电量/充电状态变化更新。

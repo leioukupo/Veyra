@@ -104,10 +104,15 @@ public class MainActivity extends Activity implements UiHub.Sink {
     /** the machine's own codex history: the list, and one opened conversation */
     private org.json.JSONArray cxSessions;
     private org.json.JSONObject cxSession;
-    /** the open conversation, and how far into it we have read (windows of ~60) */
+    /**
+     * The open conversation, as an absolute window [cxFrom, cxTo) of its cxTotal
+     * items. Opening pulls the LAST window (skip = -1) -- a chat is read from its
+     * newest part -- and scrolling up prepends earlier ones.
+     */
     private String cxSessionKey = "";
-    private int cxShown = 0;
-    private boolean cxMore = false, cxMoreBusy = false;
+    private int cxFrom = 0, cxTo = 0, cxTotal = 0;
+    private boolean cxMoreBefore = false, cxMoreAfter = false, cxBusy = false;
+    private static final int CX_WINDOW = 60;
     /** what the middle of the Codex page shows right now: list | detail | stream */
     private String cxView = "list";
     private TextView btnStop, btnReset, btnReplay, btnSend;
@@ -436,11 +441,16 @@ public class MainActivity extends Activity implements UiHub.Sink {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // a conversation longer than one window keeps loading as you reach the bottom
         cxList.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (!"detail".equals(cxView) || !cxMore || cxMoreBusy) return;
-            View last = cxHistList.getChildAt(cxHistList.getChildCount() - 1);
-            if (last == null) return;
-            if (last.getBottom() - dp(56) <= cxList.getScrollY() + cxList.getHeight())
-                loadMoreSession();
+            if (!"detail".equals(cxView) || cxBusy || cxSessionKey.isEmpty()) return;
+            int scrollY = cxList.getScrollY();
+            if (cxMoreBefore && scrollY <= dp(48)) {
+                loadEarlierSession();               // the chat grows downwards from here
+            } else if (cxMoreAfter) {
+                View last = cxHistList.getChildAt(cxHistList.getChildCount() - 1);
+                if (last != null
+                        && last.getBottom() - dp(56) <= scrollY + cxList.getHeight())
+                    loadNewerSession();             // only when it grew while open
+            }
         });
 
         FrameLayout cxBody = new FrameLayout(this);
@@ -1263,57 +1273,95 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onGwSession(org.json.JSONObject session) {
-        int skip = session == null ? 0 : session.optInt("skip");
         // Only frames this screen asked for. The web page opens conversations through
         // the same hub, and an unrelated window must not be spliced into what is
         // displayed here (that is how one answer ended up half old, half new).
-        if (cxSessionKey.isEmpty()) return;
+        if (cxSessionKey.isEmpty() || !cxBusy) return;
+        cxBusy = false;
         if (session == null || session.length() == 0) {
-            if (cxSession != null && cxSession.length() > 0) return;
             cxSession = session == null ? new org.json.JSONObject() : session;
-            cxShown = 0; cxMore = false; cxMoreBusy = false;
+            cxFrom = cxTo = cxTotal = 0;
+            cxMoreBefore = cxMoreAfter = false;
             cxView = "detail";
             applyCxView();
             renderCodexHist();
             return;
         }
-        if (skip > 0) {
-            if (!cxMoreBusy || cxSession == null || cxSession.length() == 0) return;
-        } else if (cxSession != null && cxSession.length() > 0) {
-            return;                     // first window of somebody else's request
-        }
-        if (skip > 0 && cxSession != null && cxSession.length() > 0) {
-            // the next window of the conversation already on screen
-            org.json.JSONArray merged = cxSession.optJSONArray("messages");
-            if (merged == null) merged = new org.json.JSONArray();
-            org.json.JSONArray got = session.optJSONArray("messages");
-            if (got != null)
-                for (int i = 0; i < got.length(); i++) merged.put(got.optJSONObject(i));
+        int skip = session.optInt("skip");
+        org.json.JSONArray got = session.optJSONArray("messages");
+        int count = got == null ? 0 : got.length();
+        boolean first = cxTo == 0;
+        if (first) {
+            cxSession = session;
+        } else {
+            // splice the new window in on the right side. Older messages arrive above
+            // the viewport, so keep the reader where they were instead of jumping.
+            final int oldScroll = cxList == null ? 0 : cxList.getScrollY();
+            final int oldH = cxHistList == null ? 0 : cxHistList.getHeight();
+            // A window may overlap what is already on screen (the machine returns a
+            // full window even when only a few items are left), so splice by index
+            // instead of gluing the two lists together.
+            boolean above = skip < cxFrom;
+            org.json.JSONArray merged = new org.json.JSONArray();
+            org.json.JSONArray have = cxSession.optJSONArray("messages");
+            int haveN = have == null ? 0 : have.length();
+            if (above) {
+                int want = Math.min(count, cxFrom - skip);
+                for (int i = 0; i < want; i++) merged.put(got.optJSONObject(i));
+                for (int i = 0; i < haveN; i++) merged.put(have.optJSONObject(i));
+                if (want > 0) cxFrom = skip;
+            } else {
+                for (int i = 0; i < haveN; i++) merged.put(have.optJSONObject(i));
+                for (int i = Math.max(0, cxTo - skip); i < count; i++)
+                    merged.put(got.optJSONObject(i));
+            }
             try {
                 cxSession.put("messages", merged);
-                cxSession.put("total", session.optInt("total"));
-                cxSession.put("has_more", session.optBoolean("has_more"));
-                cxSession.put("truncated", session.optBoolean("has_more"));
+                cxSession.put("total", session.optInt("total", cxTotal));
             } catch (Exception ignored) {}
-        } else {
-            cxSession = session;
+            cxTo = cxFrom + merged.length();
+            if (above && cxList != null) cxList.postDelayed(() -> {
+                int grew = (cxHistList == null ? 0 : cxHistList.getHeight()) - oldH;
+                if (grew > 0) cxList.scrollTo(0, oldScroll + grew);
+            }, 160);
         }
-        org.json.JSONArray now = cxSession.optJSONArray("messages");
-        cxShown = now == null ? 0 : now.length();
-        cxMore = cxSession.optBoolean("has_more") || cxSession.optBoolean("truncated");
-        cxMoreBusy = false;
+        if (first) {
+            cxFrom = skip;
+            cxTo = skip + count;
+        }
+        cxTotal = session.optInt("total", cxTotal);
+        cxMoreBefore = cxFrom > 0;
+        cxMoreAfter = cxTo < cxTotal;
         cxView = "detail";
         applyCxView();
         renderCodexHist();
+        if (first && cxList != null) {
+            // a chat is read from its newest part: land at the bottom, scroll up for more
+            cxList.post(() -> cxList.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
-    /** pull the next window of the open conversation (also what the footer row does) */
-    private void loadMoreSession() {
-        if (cxSessionKey.isEmpty() || !cxMore || cxMoreBusy) return;
-        cxMoreBusy = true;
-        android.util.Log.i("VeyraCx", "load next window skip=" + cxShown
-                + " of " + cxSessionKey);
-        UiHub.cmdGwSession(cxSessionKey, cxShown);
+    private static void copyInto(org.json.JSONArray from, org.json.JSONArray to) {
+        if (from == null) return;
+        for (int i = 0; i < from.length(); i++) to.put(from.optJSONObject(i));
+    }
+
+    /** the window before what is on screen (scrolling up, or tapping the header row) */
+    private void loadEarlierSession() {
+        if (cxSessionKey.isEmpty() || !cxMoreBefore || cxBusy) return;
+        cxBusy = true;
+        int next = Math.max(0, cxFrom - CX_WINDOW);
+        android.util.Log.i("VeyraCx", "load earlier skip=" + next + " shown=" + cxFrom
+                + "-" + cxTo + "/" + cxTotal + " of " + cxSessionKey);
+        UiHub.cmdGwSession(cxSessionKey, next);
+    }
+
+    /** only needed when the conversation grew on that machine while it was open */
+    private void loadNewerSession() {
+        if (cxSessionKey.isEmpty() || !cxMoreAfter || cxBusy) return;
+        cxBusy = true;
+        android.util.Log.i("VeyraCx", "load newer skip=" + cxTo + "/" + cxTotal);
+        UiHub.cmdGwSession(cxSessionKey, cxTo);
     }
 
     /** one chip per codex agent: tap to route this pen to that machine */
@@ -1406,7 +1454,9 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private void reloadSessions() {
         cxSessions = null;
         cxSession = null;
-        cxSessionKey = ""; cxShown = 0; cxMore = false; cxMoreBusy = false;
+        cxSessionKey = "";
+        cxFrom = cxTo = cxTotal = 0;
+        cxMoreBefore = cxMoreAfter = false; cxBusy = false;
         if (!"stream".equals(cxView)) cxView = "list";
         applyCxView();
         renderCodexHist();
@@ -1427,7 +1477,9 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private void cxBack() {
         if ("detail".equals(cxView) || "stream".equals(cxView)) {
             cxSession = null;
-            cxSessionKey = ""; cxShown = 0; cxMore = false; cxMoreBusy = false;
+            cxSessionKey = "";
+            cxFrom = cxTo = cxTotal = 0;
+            cxMoreBefore = cxMoreAfter = false; cxBusy = false;
             cxView = "list";
             applyCxView();
             renderCodexHist();
@@ -1482,6 +1534,18 @@ public class MainActivity extends Activity implements UiHub.Sink {
                     + cxSession.optString("source") + " · " + cxSession.optString("cli")
                     + " · " + Math.max(1, cxSession.optInt("bytes") / 1024) + " KB",
                     11, DIM, null), lp);
+            // older messages live ABOVE the window: the hint goes at the top of the
+            // conversation, and reaching it (or tapping it) pulls the next window up
+            if (cxMoreBefore) {
+                TextView earlier = tv("（↑ 还有更早的 " + cxFrom + " 条 · 滑到这里自动加载，也可点这里）",
+                        11, ACCENT, null);
+                earlier.setPadding(dp(12), dp(10), dp(12), dp(10));
+                earlier.setOnClickListener(v -> loadEarlierSession());
+                cxHistList.addView(earlier, lp);
+            }
+            if (cxTotal > 0)
+                cxHistList.addView(tv("（已显示 " + (cxFrom + 1) + "-" + cxTo + " / 共 "
+                        + cxTotal + " 条）", 11, DIM, null), lp);
             org.json.JSONArray msgs = cxSession.optJSONArray("messages");
             for (int i = 0; msgs != null && i < msgs.length(); i++) {
                 org.json.JSONObject m = msgs.optJSONObject(i);
@@ -1499,16 +1563,12 @@ public class MainActivity extends Activity implements UiHub.Sink {
             if (msgs == null || msgs.length() == 0)
                 cxHistList.addView(tv("（这个会话里没有可读的消息）",
                         12, DIM, null), lp);
-            int total = cxSession.optInt("total", msgs == null ? 0 : msgs.length());
-            if (cxMore) {
-                // tapping works too, in case the window ends exactly at the fold
-                TextView more = tv("（已显示 " + (msgs == null ? 0 : msgs.length()) + " / 共 "
-                        + total + " 条 · 继续下拉，或点这里加载剩下的）", 11, ACCENT, null);
-                more.setPadding(dp(12), dp(10), dp(12), dp(10));
-                more.setOnClickListener(v -> loadMoreSession());
-                cxHistList.addView(more, lp);
-            } else if (total > 0) {
-                cxHistList.addView(tv("（共 " + total + " 条，已全部显示）", 11, DIM, null), lp);
+            if (cxMoreAfter) {
+                TextView later = tv("（还有更新的 " + (cxTotal - cxTo) + " 条 · 点这里）",
+                        11, ACCENT, null);
+                later.setPadding(dp(12), dp(10), dp(12), dp(10));
+                later.setOnClickListener(v -> loadNewerSession());
+                cxHistList.addView(later, lp);
             }
             return;
         }
@@ -1547,10 +1607,11 @@ public class MainActivity extends Activity implements UiHub.Sink {
                 cxView = "detail";
                 cxSession = null;
                 cxSessionKey = key;
-                cxShown = 0; cxMore = false; cxMoreBusy = false;
+                cxFrom = cxTo = cxTotal = 0;
+                cxMoreBefore = cxMoreAfter = false; cxBusy = true;
                 applyCxView();
                 renderCodexHist();
-                UiHub.cmdGwSession(key);
+                UiHub.cmdGwSession(key, -1);      // -1 = the last window
             });
             cxHistList.addView(row, lp);
             // a clear seam between conversations: a brighter, thicker rule

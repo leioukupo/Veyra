@@ -279,7 +279,7 @@ public class GatewayClient {
                 JSONObject o = new JSONObject();
                 o.put("type", "session");
                 o.put("id", key);
-                if (skip > 0) o.put("skip", skip);
+                if (skip != 0) o.put("skip", skip);   // -1 = the LAST window
                 sendText(o.toString());
             } catch (Exception ignored) {}
         });

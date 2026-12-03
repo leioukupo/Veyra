@@ -680,48 +680,68 @@ async function cxOp(action,key){
              :('失败：'+(r.error||'机器没响应')));
   if(r.ok)cxSessions();
 }
-// A long conversation arrives in windows: keep what is on screen in cxOpen and pull
-// the rest on demand, instead of showing the first N and going quiet.
-const cxOpen={};
+// A long conversation is read in windows. Opening lands on its NEWEST part (skip=-1)
+// and scrolling the page up to the top of the box, or tapping 「加载更早的 N 条」,
+// prepends the next window -- that is how a chat is actually read.
+const cxOpen={};   // key -> {msgs, from, to, total}
 async function cxLoad(key,skip){
   const r=await api('/api/codex/session','POST',{key:key,skip:skip});
   if(!r.ok)return r;
   const ses=r.session||{};
   const ms=Array.isArray(ses.messages)?ses.messages:[];
-  const st=cxOpen[key]||(cxOpen[key]={msgs:[],total:0,has_more:false});
-  st.msgs=(skip>0?st.msgs:[]).concat(ms);
-  st.total=(ses.total==null?st.msgs.length:ses.total);
-  st.has_more=!!ses.has_more;
+  const st=cxOpen[key]||(cxOpen[key]={msgs:[],from:0,to:0,total:0});
+  const from=(ses.skip==null?Math.max(0,skip):ses.skip);
+  if(skip<0||st.msgs.length===0){ st.msgs=ms; st.from=from; }
+  else if(from<st.from){                       // older window: keep only what is missing
+    const want=Math.min(ms.length, st.from-from);
+    if(want>0){ st.msgs=ms.slice(0,want).concat(st.msgs); st.from=from; }
+  }else if(from+ms.length>st.to){              // newer window, same rule
+    st.msgs=st.msgs.concat(ms.slice(Math.max(0, st.to-from)));
+  }
+  st.to=st.from+st.msgs.length;
+  st.total=(ses.total==null?st.to:ses.total);
   return r;
 }
 function cxRender(key){
   const box=document.getElementById('cx_s_'+key), st=cxOpen[key];
   if(!box||!st)return;
-  box.innerHTML=st.msgs.map(m=>'<b>'+escH(m.role==='user'?'用户':(m.role==='tool'?'工具':'codex'))
+  let h='';
+  if(st.from>0)
+    h+='<a href="#" data-k="'+escH(key)+'" onclick="cxEarlier(this.dataset.k);return false">'
+      +'加载更早的 '+st.from+' 条</a> ';
+  h+='<span class="dim">（已显示 '+(st.from+1)+'-'+st.to+' / 共 '+st.total+'）</span><br><br>';
+  h+=st.msgs.map(m=>'<b>'+escH(m.role==='user'?'用户':(m.role==='tool'?'工具':'codex'))
     +'</b> '+escH(m.text||'')).join('<br><br>')||'(没有可读的消息)';
-  const left=st.total-st.msgs.length;
-  if(left>0)
-    box.innerHTML+='<br><br><a href="#" data-k="'+escH(key)+'" '
-      +'onclick="cxMore(this.dataset.k);return false">继续加载剩下的 '+left+' 条</a> '
-      +'<span class="dim">（已显示 '+st.msgs.length+' / 共 '+st.total+'）</span>';
-  else if(st.total>0)
-    box.innerHTML+='<br><br><span class="dim">（共 '+st.total+' 条，已全部显示）</span>';
+  if(st.to<st.total)
+    h+='<br><br><a href="#" data-k="'+escH(key)+'" '
+     +'onclick="cxMore(this.dataset.k);return false">继续加载后面的 '+(st.total-st.to)+' 条</a>';
+  box.innerHTML=h;
+}
+function cxWin(st){ return Math.max(4, st.to-st.from); }
+async function cxEarlier(key){
+  const st=cxOpen[key], box=document.getElementById('cx_s_'+key);
+  if(!st||!box||st.from<=0)return;
+  const was=box.innerHTML;
+  box.innerHTML='<span class="dim">加载中…</span><br><br>'+was;
+  const r=await cxLoad(key,Math.max(0,st.from-cxWin(st)));
+  if(!r.ok){box.innerHTML=was;toast('加载失败：'+(r.error||''));return}
+  cxRender(key);
+}
+async function cxMore(key){
+  const st=cxOpen[key], box=document.getElementById('cx_s_'+key);
+  if(!st||!box||st.to>=st.total)return;
+  const was=box.innerHTML;
+  box.innerHTML=was+'<br><br><span class="dim">加载中…</span>';
+  const r=await cxLoad(key,st.to);
+  if(!r.ok){box.innerHTML=was;toast('加载失败：'+(r.error||''));return}
+  cxRender(key);
 }
 async function cxSession(key){
   const box=document.getElementById('cx_s_'+key);if(!box)return;
   if(box.style.display!=='none'){box.style.display='none';delete cxOpen[key];return} // click again closes it
   box.textContent='打开中…';box.style.display='block';
-  const r=await cxLoad(key,0);
-  if(!r.ok){box.textContent='打开失败：'+(r.error||'');return}
-  cxRender(key);
-}
-async function cxMore(key){
-  const st=cxOpen[key], box=document.getElementById('cx_s_'+key);
-  if(!st||!box)return;
-  const was=box.innerHTML;
-  box.innerHTML=was+'<br><br><span class="dim">加载中…</span>';
-  const r=await cxLoad(key,st.msgs.length);
-  if(!r.ok){box.innerHTML=was;toast('加载失败：'+(r.error||''));return}
+  const r=await cxLoad(key,-1);          // the last window first
+  if(!r.ok){box.textContent='打开失败：'+(r.error||'');delete cxOpen[key];return}
   cxRender(key);
 }
 async function cxSend(){

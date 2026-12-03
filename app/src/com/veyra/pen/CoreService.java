@@ -603,7 +603,7 @@ public class CoreService extends android.app.Service {
     public String webSession(String key, int skip) {
         if (key == null || key.isEmpty()) return "{\"ok\":false,\"error\":\"缺 key\"}";
         sessPendingKey = key;
-        sessPendingSkip = skip < 0 ? 0 : skip;
+        sessPendingSkip = skip;          // -1 = the last window (read a chat from the end)
         return webAskHistory(false, 0);
     }
 

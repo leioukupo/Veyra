@@ -12,6 +12,7 @@ File layout (codex 0.1xx): sessions/YYYY/MM/DD/rollout-<ts>-<thread>[_<n>].jsonl
 with one JSON object per line: session_meta / turn_context / response_item /
 event_msg. `response_item` carries the messages and function calls.
 """
+from collections import deque
 import json
 import os
 import re
@@ -240,19 +241,23 @@ def delete_session(cfg, ident):
 def session_detail(cfg, ident, max_msgs=60, skip=0):
     """One window of the conversation: user/assistant messages plus tool calls.
 
-    A long session is read in windows -- `skip` items are already shown, and the
-    caller (pen page or web page) asks for the next one when it reaches the bottom.
-    Only the requested window is kept in memory, while `total` counts every item in
-    the file, so the caller can say "N of T" instead of a vague "showed some".
+    A long session is read in windows. `skip` = how many items sit before the
+    window; **`skip < 0` means "the last `max_msgs` items"**, which is what the pen
+    and the web page open with -- a chat is read from its newest part, and earlier
+    windows are pulled by scrolling up. Only the window itself is kept in memory
+    (a ring buffer in tail mode), while `total` counts every item in the file, so
+    the caller can say "已显示 1545-1604 / 共 1604" instead of a vague "showed some".
     """
     path = find_file(cfg, ident)
     if not path:
         return None
     max_msgs = max(4, min(int(max_msgs or 60), 400))
-    skip = max(0, int(skip or 0))
+    tail = int(skip or 0) < 0
+    skip = 0 if tail else max(0, int(skip or 0))
     need = skip + max_msgs
     meta, _t, _m, _c, _k, ended = _scan(path, want_title=False)
     items, total, first_user = [], 0, ""
+    buf = deque(maxlen=max_msgs) if tail else None
 
     def take(o, role, txt):
         """Count every item; keep only the ones inside the requested window."""
@@ -260,9 +265,11 @@ def session_detail(cfg, ident, max_msgs=60, skip=0):
         total += 1
         if role == "user" and not first_user:
             first_user = txt          # the title must not move with the window
-        if total <= skip or total > need:
-            return
-        items.append({"role": role, "text": txt, "ts": _epoch(o.get("timestamp") or "")})
+        entry = {"role": role, "text": txt, "ts": _epoch(o.get("timestamp") or "")}
+        if buf is not None:
+            buf.append(entry)         # ends up holding the LAST max_msgs items
+        elif skip < total <= need:
+            items.append(entry)
 
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -286,6 +293,9 @@ def session_detail(cfg, ident, max_msgs=60, skip=0):
                          str(p.get("name", "?")) + " " + str(p.get("arguments") or "")[:160])
     except Exception:
         pass
+    if buf is not None:
+        items = list(buf)
+        skip = max(0, total - len(items))
     st = os.stat(path)
     return {
         "id": _ident(path, meta),
@@ -299,10 +309,12 @@ def session_detail(cfg, ident, max_msgs=60, skip=0):
         "bytes": int(st.st_size),
         "ended": ended,
         "messages": items,
-        # paging: the pen / web page asks again with skip = skip + count
+        # paging: scroll up asks with skip = skip - window, scroll down with
+        # skip = skip + count; both are absolute indexes into the session
         "skip": skip,
         "count": len(items),
         "total": total,
+        "has_before": skip > 0,
         "has_more": total > skip + len(items),
         "truncated": total > skip + len(items),   # older callers read this one
     }
