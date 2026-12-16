@@ -25,6 +25,7 @@ const CFG = { asr_base:'http://a/v1', tts_base:'http://b/v1', ai_base:'http://c/
   asr_vad_ms:'1100', asr_mode:'http', tts_mode:'http', asr_model:'w', tts_model:'t', call_mode:false,
   call_vad_ms:'700', call_barge_ms:'0', mcp_enabled:false, mcp_max_calls:'2', ai_route_tools:true,
   mic_warm:false, mic_path:false, asr_capture:'android',
+  mem_prefetch:true, ai_fillers:false,
   mcp_servers:[{ name:'hub', url:'http://h/mcp', token:'********', headers:'', enabled:true, disabled:['x-y'] }] };
 const SKIP = ['_masked', '_set', 'mcp_servers'];
 const FIELD_KEYS = Object.keys(CFG).filter(k => !SKIP.some(x => k.endsWith(x)));

@@ -77,6 +77,7 @@ public class CoreService extends android.app.Service {
             @Override public long headFrames() { return tts.headFrames(); }
         });
         ai = new AiClient(this);
+        ai.setFiller(this::speakFiller);
         ai.loadHistory();
         ai.loadLog();
 
@@ -176,6 +177,8 @@ public class CoreService extends android.app.Service {
             }
         });
 
+        // the long-term memory is read once up front so identity questions cost zero MCP rounds
+        new Thread(() -> MemoryPrefetch.refresh(this), "mem-prefetch").start();
         web = new WebServer(this, this::onConfigSaved);
         web.setAi(ai);
         web.setTts(tts);
@@ -213,6 +216,24 @@ public class CoreService extends android.app.Service {
         return s.length() <= 40 ? s : s.substring(0, 40) + "...";
     }
 
+    /**
+     * A short spoken line while a tool round runs: a turn that touches MCP needs 10-20 s and the
+     * answer text only exists after the last round, so without this the pen stays silent the whole
+     * time and reads as broken. Chosen from the tools being called, never repeated back-to-back,
+     * and deliberately short - the answer stream replaces the queue as soon as it starts.
+     */
+    private volatile String lastFiller;
+    private void speakFiller(java.util.List<String> tools, int depth) {
+        ConfigStore cfg = ConfigStore.get(this);
+        if (!cfg.aiFillers() || !cfg.autoTts() || cfg.ttsBase().isEmpty()) return;
+        if (aiSpeaking || tts.isSpeaking()) return;          // something is already being said
+        final String line = Fillers.pick(tools, depth, lastFiller);
+        lastFiller = line;
+        Log.i("CoreService", "filler (round " + depth + ", " + tools + "): " + line);
+        UiHub.fireAiStatus(line);   // fireAiStatus is thread-safe (AiClient calls it off the main thread too)
+        tts.speak(line);
+    }
+
     private void onConfigSaved() {
         ConfigStore cfg = ConfigStore.get(this);
         int p = cfg.webPort();
@@ -224,6 +245,8 @@ public class CoreService extends android.app.Service {
         ai.refresh();
         tts.refresh();
         ai.warmupMcp();
+        MemoryPrefetch.invalidate();              // servers / tokens may have just changed
+        new Thread(() -> MemoryPrefetch.refresh(this), "mem-prefetch").start();
     }
 
     // ---------------- ASR ----------------

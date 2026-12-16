@@ -264,6 +264,18 @@ public class WebServer {
                 int ms = Math.max(500, Math.min(5000, q.optInt("ms", 3000)));
                 return json(MicProbe.probe(ctx, rate, ch, ms));
             }
+            if (method.equals("POST") && path.equals("/api/memory_prefetch")) {
+                // re-read the Nocturne boot memory now (the page has a button for this)
+                MemoryPrefetch.invalidate();
+                String txt = MemoryPrefetch.refresh(ctx);
+                JSONObject o = new JSONObject();
+                o.put("ok", !txt.isEmpty())
+                 .put("chars", txt.length())
+                 .put("age_s", MemoryPrefetch.ageS())
+                 .put("detail", txt.isEmpty() ? "没读到：MCP 未启用、没有 *-read_memory 工具，或预读被关掉"
+                                              : "已预读 " + txt.length() + " 字");
+                return json(o);
+            }
             if (method.equals("POST") && path.equals("/api/models"))
                 return json(fetchModels(body));
             if (method.equals("POST") && path.equals("/api/voices"))
@@ -391,6 +403,8 @@ public class WebServer {
             Metrics m = Metrics.get();
             String act = m.aiActivity;
             if (act != null) o.put("ai_activity", act);
+            o.put("mem_prefetch_age_s", MemoryPrefetch.ageS());
+            o.put("mem_prefetch_chars", MemoryPrefetch.chars());
             o.put("call_level", m.callLevel);
             o.put("call_floor", m.callFloor);
             o.put("call_threshold", m.callThreshold);

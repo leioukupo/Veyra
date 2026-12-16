@@ -80,6 +80,11 @@ public class AiClient {
             .callTimeout(180, TimeUnit.SECONDS)
             .connectionPool(new okhttp3.ConnectionPool(2, 45, TimeUnit.SECONDS))
             .build();
+    /** asked to say something short when a tool round starts (CoreService speaks it on the pen) */
+    public interface Filler { void onToolRound(List<String> toolNames, int depth); }
+    private volatile Filler filler;
+    public void setFiller(Filler f) { this.filler = f; }
+
     private final McpClient mcp;
 
     private static final List<String[]> HISTORY = new ArrayList<>();
@@ -224,12 +229,21 @@ public class AiClient {
         // The ASR final callback that reaches ask() runs on the main thread, and fetching
         // the MCP catalog is a blocking JSON-RPC handshake: doing it here trips StrictMode's
         // NetworkOnMainThreadException, so every voice turn silently loses all MCP tools.
+        fillersThisTurn = 0;
+        if (cfg.memPrefetch()) MemoryPrefetch.staleAsync(ctx);
         work.execute(() -> {
             final List<McpClient.Tool> tools = new ArrayList<>();
             if (cfg.mcpEnabled()) {
                 UiHub.fireAiStatus("准备 MCP 工具…");
                 Metrics.get().setAiActivity("准备 MCP 工具");
                 try {
+                    // the first turn after a boot/install can arrive while the prefetch is still
+                    // in flight; waiting ≤2 s is far cheaper than a whole extra MCP round
+                    if (cfg.memPrefetch()) {
+                        for (int i = 0; i < 40 && MemoryPrefetch.inFlight(); i++) {  // ≤4 s, cold start only
+                            try { Thread.sleep(100); } catch (InterruptedException e) { break; }
+                        }
+                    }
                     List<McpClient.Tool> cat = mcp.catalog(6);
                     Metrics.get().setMcp(cat.isEmpty() ? "down" : "up", cat.size());
                     if (cfg.aiRouteTools()) {
@@ -239,6 +253,19 @@ public class AiClient {
                                     + " tools for \"" + abbrev(userText) + "\"");
                         tools.addAll(r);
                     } else tools.addAll(cat);
+                    // the boot memory is already in the prompt: offering read_memory then
+                    // buys a whole round whose only purpose is to re-read what it says.
+                    // search / create / update / aliases stay offered, so memory still works.
+                    if (cfg.memPrefetch() && !MemoryPrefetch.text().isEmpty()) {
+                        int before = tools.size();
+                        for (java.util.Iterator<McpClient.Tool> it = tools.iterator(); it.hasNext(); ) {
+                            McpClient.Tool x = it.next();
+                            if (x.name != null && x.name.endsWith("read_memory")) it.remove();
+                        }
+                        if (tools.size() != before)
+                            Log.i("AiClient", "read_memory withheld (long-term memory prefetched, "
+                                    + MemoryPrefetch.chars() + " chars)");
+                    }
                     Log.i("AiClient", "mcp tools=" + tools.size());
                 } catch (Exception e) {
                     Metrics.get().setMcp("down", 0);
@@ -365,6 +392,9 @@ public class AiClient {
         }
     }
 
+    /** at most two spoken fillers per turn (one per tool round) - more than that is noise */
+    private volatile int fillersThisTurn;
+
     private void finishRound(String base, ConfigStore cfg, List<Msg> msgs, List<McpClient.Tool> tools,
                              StringBuilder full, boolean[] firstToken, long t0, int depth,
                              boolean remember, Accum acc, Callback cb) {
@@ -403,11 +433,28 @@ public class AiClient {
                 if (tc.id == null || tc.id.isEmpty())
                     tc.id = "call_" + Integer.toHexString(Math.abs((tc.name + "#" + depth).hashCode()));
                 if (tc.name != null) callNames.add(tc.name);
+                if (filler != null && cfg.aiFillers() && fillersThisTurn < 2) {
+                    fillersThisTurn++;
+                    try { filler.onToolRound(callNames, depth); }
+                    catch (Exception ignored) {}
+                }
                 McpClient.Tool tool = find(tools, tc.name);
                 String result;
                 if (tool == null) {
                     result = "unknown tool " + tc.name;
                 } else {
+                    String cached = MemoryPrefetch.cachedFor(tool.name, tc.arguments);
+                    if (cached != null) {
+                        // exactly what the prompt already carries: answer it locally, no round-trip
+                        Log.i("AiClient", "tool " + tc.name
+                                + " served from the prefetched memory (no network)");
+                        Msg hit = new Msg("tool", capResult(cached));
+                        hit.toolCallId = tc.id; hit.callId = tc.id; hit.toolName = tc.name;
+                        as.toolCalls.put(toolCallJson(tc));
+                        next.add(hit);
+                        if (--maxCalls <= 0) break;
+                        continue;
+                    }
                     Metrics.get().setAiActivity("MCP: " + tc.name);
                     UiHub.fireAiStatus("调用工具 " + tc.name + "…");
                     Log.i("AiClient", "tool " + tc.name + " args=" + abbrev(tc.arguments));
@@ -632,7 +679,14 @@ public class AiClient {
                 fn.put("name", x.callName);
                 // aggregator descriptions are essay-length (mcphub: 35 KB of 77 KB), and
                 // every byte of them is prefilled before the model writes a single token
-                fn.put("description", cap(x.description == null ? x.server : x.description, 300));
+                String d = cap(x.description == null ? x.server : x.description, 300);
+                // the note goes after the cap so it always survives: a line next to the
+                // function moves this model far more than another paragraph in the prompt
+                if (x.name != null && x.name.endsWith("read_memory")
+                        && !MemoryPrefetch.text().isEmpty())
+                    d += " 〔已预读：system://boot 与 core://my_user 的内容就在系统提示里，"
+                       + "不用再调本工具读它们；写记忆或读别的 uri 才用〕";
+                fn.put("description", d);
                 fn.put("parameters", x.schema != null ? x.schema
                         : new JSONObject().put("type", "object").put("properties", new JSONObject()));
                 t.put(new JSONObject().put("type", "function").put("function", fn));
@@ -677,6 +731,19 @@ public class AiClient {
      * answers "我没有 MCP 工具": the tools are in the request, but nothing tells the model
      * to use them or to stop faking calls as prose.
      */
+    /** long-term memory already read for us (MemoryPrefetch) - the reason a "你是谁" turn
+     *  no longer spends two MCP rounds before it can start answering */
+    static String memoryBlock(ConfigStore cfg) {
+        if (!cfg.memPrefetch()) return "";
+        String m = MemoryPrefetch.text();
+        if (m.isEmpty()) return "";
+        return "【已预读的长期记忆（Nocturne）】\n" + m
+                + "\n【硬性要求】上面就是 system://boot 和 core://my_user 的当前内容，再调用 "
+                + "read_memory 读这两个 uri 只会拿回一模一样的文本，纯属浪费时间。"
+                + "回答「你是谁 / 我之前说过什么 / 我的偏好 / 我在做什么项目」直接用上面的内容，"
+                + "这一轮不要调用 read_memory；只有要写入记忆、或要找上面没有的其它 uri 时才用记忆工具。";
+    }
+
     static String systemPrompt(ConfigStore cfg, boolean hasTools) {
         StringBuilder sb = new StringBuilder();
         String custom = cfg.aiSystem();
@@ -698,6 +765,11 @@ public class AiClient {
                     + "也不要在回答里复盘自己上一轮的判断或对助手自己的表现做旁白。"
                     + "记忆工具只有在问题真的指向过去时才用（我之前说过 / 记得吗 / 我的习惯偏好 / 我们聊到哪）；"
                     + "算术、常识、闲聊、天气、查询都算不得『指向过去』，那种情况直接回答。");
+        }
+        String mem = memoryBlock(cfg);
+        if (!mem.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(mem);
         }
         return sb.toString();
     }

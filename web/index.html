@@ -387,6 +387,26 @@ padding:8px 18px;border-radius:20px;font-size:13px;opacity:0;transition:opacity 
     <span class="res" id="r_mcp"></span></div>
   <div class="tips">按问题挑工具组：只把这问用得上的工具组喂给模型（实测 119 个 = 13.7k tokens/轮，30 个 = 6.8k），
     也少让它挑错工具；关掉 = 每轮都发全目录。</div>
+  <div class="row"><label>记忆预读</label>
+    <select id="mem_prefetch" style="max-width:320px">
+      <option value="1">开（默认）：先替模型把记忆读好</option>
+      <option value="0">关：每轮让模型自己 read_memory</option>
+    </select>
+    <button class="btn test" onclick="reloadMem()">立即重读</button>
+    <span class="res" id="r_mem"></span></div>
+  <div class="tips">记忆预读：开机 / 存配置时自动读一次 Nocturne 的 <code>system://boot</code> 和
+    <code>core://my_user</code>，直接放进系统提示，并在这轮<b>不发 read_memory</b>
+    （实测「我之前说过我在做什么项目」15-21 s → <b>6.7 s</b>，答案照样对）。
+    写入 / 搜索 / 别名那些工具照旧可调用。</div>
+  <div class="row"><label>播报垫话</label>
+    <select id="ai_fillers" style="max-width:320px">
+      <option value="1">开（默认）：工具在跑时先垫一句</option>
+      <option value="0">关：只有正式答案出声</option>
+    </select>
+    </div>
+  <div class="tips">垫话按要调的工具挑（记忆 / 搜索 / 天气 / 地图 / 服务器…各一组，连着两轮不重样），
+    一句 ≤10 字；正式答案一开始就把它替换掉，每回合最多两句。实测问天气：第 3 秒出声「看下天气。」，
+    第 12 秒开始念正文。</div>
   <div class="row"><button class="btn" onclick="addMcp()">+ 添加 MCP 服务</button></div>
   <div id="mcpservers"></div>
   <details class="note"><summary>说明 · 实测结论</summary><div class="tips">传输为 MCP <code>Streamable HTTP</code>（一条 JSON-RPC 一次 POST，响应可为 JSON 或 SSE），<code>initialize</code> → <code>tools/list</code> → <code>tools/call</code>。保存后每次 AI 请求自动带上这些工具，模型发起调用时由笔端执行并把结果回灌。headers 支持 JSON 或 <code>K:v;K:v</code>。<br>每个服务的「<b>工具列表</b>」列出全部工具名+描述：取消勾选可只禁用<b>某一个工具</b>（保存后模型就看不到它）；「用」勾选框开关整个服务。目录笔上缓存 10 分钟，保存配置即刷新。<br>MCP 端点一般是 <b>Bearer 认证</b>：令牌填进“Bearer token”框，笔上每个请求（含 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code> 以及失效会话的重握手）都会带 <code>Authorization: Bearer …</code>；headers 里显式写了 <code>Authorization</code> 则以其为准。令牌是密钥：未鉴权的 <code>/api/config</code> 只回 <code>********</code>，原样保存不会改它，清空才是删除。</div></details>
@@ -456,7 +476,7 @@ const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',dns_overr
   ai_api:'',ai_stream:'',ai_reasoning:'',ai_system:'',aec_mode:'',asr_source:'',asr_agc:'',asr_preroll_ms:'',asr_vad_ms:'',
   asr_mode:'',tts_mode:'',asr_model:'',tts_model:'',
   call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:'',ai_route_tools:'',
-  mic_warm:'',mic_path:'',asr_capture:''};
+  mic_warm:'',mic_path:'',asr_capture:'',mem_prefetch:'',ai_fillers:''};
 let MCPS=[];
 // what the server sends instead of a secret when the request had no user+password
 const REDACTED='********';
@@ -481,7 +501,7 @@ async function load(){
     else if(k==='mcp_enabled')$('mcp_enabled').checked=on(v);
     else if(k==='ai_route_tools')$('ai_route_tools').checked=on(v);
     else if(k==='ai_stream')$(k).value=on(v)?'1':'0';
-    else if(k==='mic_warm'||k==='mic_path')$(k).value=on(v)?'1':'0';
+    else if(k==='mic_warm'||k==='mic_path'||k==='mem_prefetch'||k==='ai_fillers')$(k).value=on(v)?'1':'0';
     else if(k==='asr_capture')$(k).value=v||'android';
     else if(k==='ai_api'||k==='ai_reasoning'||k==='aec_mode'||k==='asr_source'
       ||k==='asr_agc'
@@ -718,6 +738,13 @@ async function clearHist(){
   el.textContent=(r.ok?'✓ 已清空 ':'✗ ')+(r.detail||'');
   if(r.ok){loadHist(false);refresh()}
 }
+async function reloadMem(){
+  const el=$('r_mem');el.className='res';el.textContent='重读中（走 MCP read_memory）…';
+  let r;try{r=await api('/api/memory_prefetch','POST',{})}catch(e){el.className='res bad';el.textContent='✗ '+e.message;return}
+  el.className='res '+(r.ok?'ok':'bad');el.textContent=(r.ok?'✓ ':'✗ ')+(r.detail||'');
+  if(!r.ok)toast('预读为空：检查 MCP 开着、服务里有 *-read_memory 工具');
+  refresh();
+}
 async function pickModels(){
   const el=$('r_models');el.className='res';el.textContent='拉取中…';
   const r=await api('/api/models','POST',{base:$('ai_base').value,key:$('ai_key').value});
@@ -790,6 +817,7 @@ async function save(quiet){
     aec_mode:$('aec_mode').value, asr_source:$('asr_source').value,
     asr_agc:$('asr_agc').value, asr_capture:$('asr_capture').value,
     mic_warm:$('mic_warm').value, mic_path:$('mic_path').value,
+    mem_prefetch:$('mem_prefetch').value, ai_fillers:$('ai_fillers').value,
     asr_preroll_ms:$('asr_preroll_ms').value, mcp_enabled:$('mcp_enabled').checked?'1':'0',
     mcp_max_calls:$('mcp_max_calls').value, ai_route_tools:$('ai_route_tools').checked?'1':'0',
     asr_vad_ms:$('asr_vad_ms').value,
@@ -887,6 +915,10 @@ async function refresh(){
   h+=cell('网络 (2s)',m.net_rx_kb+' KB↓ / '+m.net_tx_kb+' KB↑');
   h+=cell('AEC',(a.mode||'off')+(a.locked?(' · 锁定 '+a.delay_ms+'ms · '+a.cancel_db+' dB'):' · 待触发'));
   if(m.mcp_tools){h+=cell('MCP 工具',m.mcp_tools);$('p_mcp').textContent=m.mcp_tools}
+  if(m.mem_prefetch_age_s!=null&&m.mem_prefetch_age_s>=0)
+    h+=cell('记忆预读（上次读取 · 字数）',
+      (m.mem_prefetch_age_s<60?(m.mem_prefetch_age_s+' s 前'):(Math.round(m.mem_prefetch_age_s/60)+' min 前'))
+      +' · '+(m.mem_prefetch_chars||0)+' 字',null,false,true);
   if(m.call_level!=null&&(m.st_call==='on'||(m.call_level||0)>0))
     h+=cell('通话电平（当前/门限/底噪）',m.call_level+' / '+m.call_threshold+' / '+m.call_floor,null,false,true);
   const act=m.ai_activity||'空闲';

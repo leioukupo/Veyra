@@ -201,6 +201,17 @@ AiClient: round depth=0 finish=stop text=26 reasoning=0 tools=119 calls=0 effort
 - **MCP 不再拖慢每一轮**：`tools/list` 目录缓存 10 分钟（改配置即失效）、目录单独短超时 + 12 s 总预算，
   下发给模型的工具描述截到 300 字（mcphub 67 个工具 = 77 KB，光描述 35 KB 全要 prefill）。实测同一端点
   无工具回答的**首字延迟 8.8 s → 0.9 s**，细节见 [docs/device-TS500.md](device-TS500.md)。
+- **记忆预读 `mem_prefetch`（默认开）**：开机 / 存配置时后台读一次 Nocturne 的 `system://boot` +
+  `core://my_user`（`MemoryPrefetch`，TTL 10 min），结果贴进系统提示，并且**这一轮不发 `read_memory`**
+  （search/create/update/alias 照旧）。身份与「我之前说过什么」类问题因此不用绕 MCP 轮次：
+  实测「我之前跟你说过我在做什么项目？」21 s → **6.7 s**，答案内容不变。真被调用也不走网络
+  （`MemoryPrefetch.cachedFor`）。手动重读：`POST :8080/api/memory_prefetch`，页面 MCP 卡里有按钮，
+  状态页显示「记忆预读（上次读取 · 字数）」。
+- **播报垫话 `ai_fillers`（默认开）**：工具一开始跑，就按要调的工具组挑一句短的（memory「我想想之前的事。」/
+  hefeng「看下天气。」/ tavily「搜一下。」/ onessh「连上机器看看。」…，第二轮用「还在查。」一类），
+  连着两轮不重样、每回合最多两句；正式答案 `beginStream()` 时会把它替换掉，所以句子都 ≤10 字。
+  存在的理由：一轮 MCP 要 10-20 s，而答案文本要等最后一轮才有 —— 没有垫话时笔在头 15 s 里完全没动静，
+  听起来就像「按了没反应」。实测问天气：第 3 s 出声「看下天气。」，第 12 s 开始念正文。
 - **AI 试问**（`POST :8080/api/ask`，页面上的“AI 试问”输入框）：走真实 MCP，不带语音历史、
   不写入对话历史、不 TTS 播报，返回正文 + 真正执行过的工具名 + 耗时。
 - 工具没被调用的排查顺序：`/api/test/mcp`（有没有目录）→ “AI 试问”（有没有 `tools`）→

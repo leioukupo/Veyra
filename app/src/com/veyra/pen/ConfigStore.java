@@ -91,6 +91,11 @@ public class ConfigStore {
      * a wrong one; 30 = 6.8k. Off = always send the whole catalog.
      */
     public boolean aiRouteTools(){ return sp.getBoolean("ai_route_tools", true); }
+    /** Pre-read the Nocturne memory once and put it in the prompt: identity / "之前说过什么"
+     *  then costs zero tool rounds (measured 2026-12-16: those reads cost 2 rounds ≈ 10 s). */
+    public boolean memPrefetch(){ return sp.getBoolean("mem_prefetch", true); }
+    /** Short spoken line while tools run, so a 15 s turn never feels like a dead pen. */
+    public boolean aiFillers(){  return sp.getBoolean("ai_fillers",  true); }
     public String aecMode()    { return sp.getString("aec_mode", "sw"); }
     public String asrSource()  { return sp.getString("asr_source", "mic"); }
     /** Software capture gain: "auto" (AGC, default) or "off". */
@@ -191,6 +196,8 @@ public class ConfigStore {
                 break;
             case "mcp_enabled":
             case "ai_route_tools":
+            case "mem_prefetch":
+            case "ai_fillers":
                 sp.edit().putBoolean(key, "1".equals(value) || "true".equalsIgnoreCase(value)).apply();
                 break;
             case "auto_tts":
@@ -423,6 +430,8 @@ public class ConfigStore {
             o.put("mcp_servers", reveal ? mcp : maskMcpServers(mcp));
             o.put("mcp_max_calls", mcpMaxCalls());
             o.put("ai_route_tools", aiRouteTools());
+            o.put("mem_prefetch", memPrefetch());
+            o.put("ai_fillers", aiFillers());
             o.put("aec_mode", aecMode());
             o.put("asr_source", asrSource());
             o.put("asr_agc", asrAgc());
