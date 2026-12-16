@@ -39,7 +39,7 @@ import java.util.List;
 
 /**
  * Default home launcher with three touch tabs:
- *   1 app list  |  2 AI voice dialog (default)  |  3 Codex (voice vibecoding)
+ *   1 app list  |  2 AI voice dialog (default)
  *
  * Hardware keys (keylayout: 202 -> HOME, 203 -> BACK):
  *   short press : HOME -> home tab, BACK -> back to home tab
@@ -66,11 +66,10 @@ public class MainActivity extends Activity implements UiHub.Sink {
     // tabs / pages
     private GridView appsGrid;
     private LinearLayout aiPage;
-    private LinearLayout codexPage;
-    private TextView tabApps, tabAi, tabCodex;
+    private TextView tabApps, tabAi;
 
     // ai page widgets
-    private View dotAsr, dotTts, dotAi, dotGw;
+    private View dotAsr, dotTts, dotAi;
     /** battery lamp + its percentage, right after GW (sticky ACTION_BATTERY_CHANGED) */
     private View batteryDot;
     private TextView batteryLabel;
@@ -101,62 +100,15 @@ public class MainActivity extends Activity implements UiHub.Sink {
     private View slideFrom, slideTo;
     private final int[] hostLoc = new int[2];
     private LinearLayout listenWrap, speakWrap;
-    private TextView lightLabelAi, lightLabelGw;
+    private TextView lightLabelAi;
 
-    // codex page widgets
-    private TextView cxState, cxOutput, cxBarReload, cxBarBack;
-    private ScrollView cxStream, cxList;
-    private LinearLayout cxHistList;
-    /** the machine's own codex history: the list, and one opened conversation */
-    private org.json.JSONArray cxSessions;
-    private org.json.JSONObject cxSession;
-    /**
-     * The open conversation, as an absolute window [cxFrom, cxTo) of its cxTotal
-     * items. Opening pulls the LAST window (skip = -1) -- a chat is read from its
-     * newest part -- and scrolling up prepends earlier ones.
-     */
-    private String cxSessionKey = "";
-    private String cxError = "";
-    private int cxFrom = 0, cxTo = 0, cxTotal = 0;
-    private boolean cxMoreBefore = false, cxMoreAfter = false, cxBusy = false;
-    private static final int CX_WINDOW = 60;
-    /** what the middle of the Codex page shows right now: list | detail | stream */
-    private String cxView = "list";
-    private TextView btnStop, btnReset, btnReplay, btnSend;
-    /** the voiceprint that replaces the status text while the pen is talking */
-    private WaveView cxWave;
-    /** what 「播报」 should read out: the last codex answer, else the last AI answer
-     *  (both are per process, so after an install/restart they start empty -- and
-     *  then the button has to say so instead of doing nothing) */
-    private String lastCxAnswer = "", lastAiAnswer = "";
     /** is the speaker busy right now, so the next 「播报」 press means 「打断」 */
     private boolean ttsOn;
-    /** what the status line would say by itself, and how long an action message owns it */
-    private String cxStatusText = "";
-    private long cxActionUntil;
-    /** voice held on the Codex page stays here as text - 「发送」 is what runs it */
-    private LinearLayout cxDraftWrap;
-    private TextView cxDraftTip, cxDraft;
-    private String cxDraftText = "";
-    private static final String DRAFT_LISTEN = "聆听中…（说完自动停，点「发送」交给 codex）";
-    private static final String DRAFT_DONE = "说完了 — 点「发送」交给 codex（再长按 203 重说）";
 
     // state
     private int page = UiHub.PAGE_AI;
     private AiState aiState = AiState.IDLE;
     private final StringBuilder aiAnswer = new StringBuilder();
-    private final StringBuilder codexOut = new StringBuilder();
-    private String codexKind;      // kind of the chunk stream currently open
-    private String pendingApprovalId = null;
-    private String codexInfo = null;
-    /** hub fleet: the codex machines registered, the one this pen drives, and the
-     *  machines that dialed in but are still waiting for approval */
-    private LinearLayout cxAgents;
-    private String gwRouted = "";
-    private String lastGwState = "idle";
-    private org.json.JSONArray gwFleet;
-    /** machines the hub has not approved yet (tap a chip to allow them) */
-    private org.json.JSONArray gwPending = null;
 
     // Key handling. /system/usr/keylayout/adc-keys.kl keeps the vendor mapping
     // (main key -> HOME, menu key -> BACK, both +WAKE), so short presses stay native
@@ -197,17 +149,11 @@ public class MainActivity extends Activity implements UiHub.Sink {
                     // already listening + hold again = 「我说完了」: end it right away
                     endedTake = true;
                     UiHub.cmdListenToggle();
-                    if (page == UiHub.PAGE_CODEX) {
-                        // nothing runs by itself on the Codex page: the text waits
-                        // for 「发送」, so the state machine goes back to rest
-                        setAiState(AiState.IDLE);
-                        setDraft(DRAFT_DONE, cxDraftText);
-                    } else showWaitingForAsr();
+                    showWaitingForAsr();
                 } else {
                     endedTake = false;
                     UiHub.cmdListenToggle();
                     setAiState(AiState.LISTENING);
-                    if (page == UiHub.PAGE_CODEX) setDraft(DRAFT_LISTEN, "");
                 }
             } else if (isReplayKey(pendingKey)) {
                 if (ConfigStore.get(MainActivity.this).ttsBase().isEmpty()) {
@@ -250,7 +196,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
         handler.removeCallbacks(lightPoll);
         handler.post(lightPoll);
         if (idleView != null) idleView.setText(idleHint());
-        renderFleet();          // the hub may have been configured while we slept
     }
 
     @Override
@@ -340,7 +285,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
         dotAsr = addLight(lights, "ASR");
         dotTts = addLight(lights, "TTS");
         dotAi  = addLight(lights, "AI");
-        dotGw  = addLight(lights, "GW");
         addBatteryLight(lights);
         // WRAP_CONTENT: the row used to be pinned to 22dp, which sliced the top and
         // bottom off the status dots (2026-12-02: 顶部状态圆显示不全)
@@ -390,168 +334,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
         historyDrawer = buildHistoryDrawer();
         aiCenter.setOnTouchListener(drawerTouch);
 
-        // ---- page 3: codex
-        codexPage = new LinearLayout(this);
-        codexPage.setOrientation(LinearLayout.VERTICAL);
-        codexPage.setBackgroundColor(BG);
-        host.addView(codexPage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        hide(codexPage);
-
-        // the top bar doubles as the voiceprint: while the pen is talking the wave covers
-        // the whole bar (real output amplitude), instead of a long sentence of status text
-        FrameLayout cxTop = new FrameLayout(this);
-        cxTop.setPadding(dp(10), dp(4), dp(10), dp(2));
-        cxState = tv("Codex: --", 12, DIM, null);
-        cxState.setMaxLines(2);
-        cxState.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        cxTop.addView(cxState, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        cxWave = new WaveView(this);
-        cxWave.setVisibility(View.GONE);
-        cxTop.addView(cxWave, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // tall enough for two lines of status text: the voiceprint uses the same bar
-        codexPage.addView(cxTop, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
-
-        // one chip per codex agent; tap it to route this pen to that machine
-        HorizontalScrollView cxAgentScroll = new HorizontalScrollView(this);
-        cxAgentScroll.setHorizontalScrollBarEnabled(false);
-        cxAgents = new LinearLayout(this);
-        cxAgents.setOrientation(LinearLayout.HORIZONTAL);
-        cxAgents.setGravity(Gravity.CENTER_VERTICAL);
-        cxAgents.setPadding(dp(10), dp(2), dp(10), dp(4));
-        cxAgentScroll.addView(cxAgents, new HorizontalScrollView.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        codexPage.addView(cxAgentScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        renderFleet();          // the hint matters before the hub ever answers
-
-        // a small bar, then the middle of the page: by default the codex
-        // conversations that machine already has (its own records). A live run flips
-        // it to the stream; the chips above switch machine *and* history together.
-        LinearLayout cxBar = new LinearLayout(this);
-        cxBar.setOrientation(LinearLayout.HORIZONTAL);
-        cxBar.setGravity(Gravity.CENTER_VERTICAL);
-        cxBar.setPadding(dp(10), dp(2), dp(10), dp(2));
-        // no counter line here: the list itself says which machine it came from
-        // (the highlighted chip above), and the screen is too small for chrome
-        // 刷新 is the everyday action so it sits left; 返回 walks back out of
-        // detail -> list -> the AI page, which is what a "back" key means here
-        cxBarReload = button("刷新");
-        cxBarReload.setPadding(dp(8), dp(5), dp(8), dp(5));
-        cxBarReload.setOnClickListener(v -> reloadSessions());
-        cxBarBack = button("返回");
-        cxBarBack.setPadding(dp(8), dp(5), dp(8), dp(5));
-        cxBarBack.setOnClickListener(v -> cxBack());
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cbLp.leftMargin = dp(4);
-        cxBar.addView(cxBarReload);
-        cxBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        cxBar.addView(cxBarBack, cbLp);
-        codexPage.addView(cxBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        cxStream = new ScrollView(this);
-        cxStream.setFillViewport(true);
-        cxOutput = tv("", 13, TX, Typeface.MONOSPACE);
-        cxOutput.setHint("（这里显示 codex 的实时输出：长按 菜单键(203) 说指令，或点底部「发送」）");
-        cxOutput.setPadding(dp(12), dp(8), dp(12), dp(8));
-        cxOutput.setLineSpacing(dp(4), 1f);
-        cxStream.addView(cxOutput, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        cxList = new ScrollView(this);
-        cxHistList = new LinearLayout(this);
-        cxHistList.setOrientation(LinearLayout.VERTICAL);
-        cxList.addView(cxHistList, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // a conversation longer than one window keeps loading as you reach the bottom
-        cxList.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (!"detail".equals(cxView) || cxBusy || cxSessionKey.isEmpty()) return;
-            int scrollY = cxList.getScrollY();
-            if (cxMoreBefore && scrollY <= dp(48)) {
-                loadEarlierSession();               // the chat grows downwards from here
-            } else if (cxMoreAfter) {
-                View last = cxHistList.getChildAt(cxHistList.getChildCount() - 1);
-                if (last != null
-                        && last.getBottom() - dp(56) <= scrollY + cxList.getHeight())
-                    loadNewerSession();             // only when it grew while open
-            }
-        });
-
-        FrameLayout cxBody = new FrameLayout(this);
-        cxBody.addView(cxStream, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        cxBody.addView(cxList, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        codexPage.addView(cxBody, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        applyCxView();
-
-        // what the talk key heard on THIS page: text first, then 「发送」 runs it
-        cxDraftWrap = new LinearLayout(this);
-        cxDraftWrap.setOrientation(LinearLayout.VERTICAL);
-        cxDraftWrap.setPadding(dp(12), dp(4), dp(12), dp(2));
-        cxDraftWrap.setVisibility(View.GONE);
-        cxDraftTip = tv(DRAFT_LISTEN, 11, ACCENT, Typeface.DEFAULT_BOLD);
-        cxDraft = tv("", 13, TX, null);
-        cxDraft.setLineSpacing(dp(2), 1f);
-        cxDraftWrap.addView(cxDraftTip, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        cxDraftWrap.addView(cxDraft, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        codexPage.addView(cxDraftWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // one row, four buttons, and no approval buttons anywhere: every box in this
-        // fleet is supposed to run codex with full access, so a tool approval means that
-        // machine is misconfigured - onGwApproval says how to open it up (see there).
-        LinearLayout cxCmdRow = new LinearLayout(this);
-        cxCmdRow.setOrientation(LinearLayout.HORIZONTAL);
-        cxCmdRow.setGravity(Gravity.CENTER);
-        cxCmdRow.setPadding(dp(8), 0, dp(8), dp(8));
-        btnStop = button("停止");
-        btnReset = button("新会话");
-        btnReplay = button("播报");
-        btnSend = button("发送");
-        btnSend.setTextColor(ACCENT);
-        btnStop.setOnClickListener(v -> {
-            UiHub.cmdGwStop();
-            setCxState("已请求停止当前回合");
-        });
-        btnReset.setOnClickListener(v -> {
-            UiHub.cmdGwReset();
-            codexOut.setLength(0);
-            codexKind = null;
-            lastCxAnswer = "";
-            // the reset only lands where the user can see it if the live stream is
-            // what is on screen -- from the session list it looked like a dead button
-            cxView = "stream";
-            applyCxView();
-            renderCodexOutput();
-            setDraft(null, "");
-            setCxState("新会话已建立（下一条指令起用新会话）— 长按 203 说指令");
-        });
-        btnReplay.setOnClickListener(v -> speakLast());
-        btnSend.setOnClickListener(v -> sendDraft());
-        for (TextView b : Arrays.asList(btnStop, btnReset, btnReplay, btnSend)) {
-            b.setGravity(Gravity.CENTER);
-            // four share one narrow row: one line, and a size that keeps 新会话 whole
-            b.setSingleLine(true);
-            b.setTextSize(11);
-            b.setPadding(dp(2), dp(6), dp(2), dp(6));
-            LinearLayout.LayoutParams cxLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            cxLp.leftMargin = dp(3);
-            cxLp.rightMargin = dp(3);
-            cxCmdRow.addView(b, cxLp);
-        }
-        codexPage.addView(cxCmdRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
-
         // ---- tab bar
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -561,15 +343,12 @@ public class MainActivity extends Activity implements UiHub.Sink {
         tabLp.gravity = Gravity.BOTTOM;
         tabApps = tabButton("① 应用");
         tabAi = tabButton("② AI 对话");
-        tabCodex = tabButton("③ Codex");
         tabApps.setOnClickListener(v -> switchPage(UiHub.PAGE_APPS));
         tabAi.setOnClickListener(v -> switchPage(UiHub.PAGE_AI));
-        tabCodex.setOnClickListener(v -> switchPage(UiHub.PAGE_CODEX));
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         tabBar.addView(tabApps, tLp);
         tabBar.addView(tabAi, tLp);
-        tabBar.addView(tabCodex, tLp);
         root.addView(tabBar, tabLp);
 
         // added last, and to the root rather than the page host: 历史 covers the whole
@@ -615,7 +394,7 @@ public class MainActivity extends Activity implements UiHub.Sink {
     }
 
     /**
-     * A battery lamp after GW: the dot carries the state (blue while charging, green
+     * A battery lamp after the service dots: the dot carries the state (blue while charging, green
      * above 40%, amber below that, red under 20%) and the label is the percentage.
      * ACTION_BATTERY_CHANGED is sticky, so registering is also the first reading.
      */
@@ -727,20 +506,13 @@ public class MainActivity extends Activity implements UiHub.Sink {
         UiHub.cmdSetCurrentPage(p);
         hide(appsGrid);
         hide(aiPage);
-        hide(codexPage);
         appsGrid.setTranslationX(0f);
         aiPage.setTranslationX(0f);
-        codexPage.setTranslationX(0f);
         slideFrom = slideTo = null;
         tabApps.setTextColor(p == UiHub.PAGE_APPS ? ACCENT : DIM);
         tabAi.setTextColor(p == UiHub.PAGE_AI ? ACCENT : DIM);
-        tabCodex.setTextColor(p == UiHub.PAGE_CODEX ? ACCENT : DIM);
         if (p == UiHub.PAGE_APPS) show(appsGrid);
-        else if (p == UiHub.PAGE_AI) show(aiPage);
-        else {
-            show(codexPage);
-            if (cxSessions == null) reloadSessions();
-        }
+        else show(aiPage);
         if (historyDrawer != null) closeDrawer();
     }
 
@@ -748,17 +520,16 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     private View pageView(int p) {
         if (p == UiHub.PAGE_APPS) return appsGrid;
-        if (p == UiHub.PAGE_AI) return aiPage;
-        return codexPage;
+        return aiPage;
     }
 
     private boolean pageInRange(int p) {
-        return p >= UiHub.PAGE_APPS && p <= UiHub.PAGE_CODEX;
+        return p >= UiHub.PAGE_APPS && p <= UiHub.PAGE_AI;
     }
 
     /**
      * Left/right drag switches pages. It is intercepted here rather than on the pages
-     * themselves: the app grid and the Codex log scroll vertically and would keep the
+     * themselves: the app grid scrolls vertically and would keep the
      * gesture, so a horizontal pull has to steal the stream (with a CANCEL so the child
      * stops its own press) and drive the three pages side by side under the finger.
      */
@@ -1011,13 +782,12 @@ public class MainActivity extends Activity implements UiHub.Sink {
     }
 
     /** light read of the client states - no collect(): sampling /proc every 2 s just
-     *  for four dots would be wasteful */
+     *  for three dots would be wasteful */
     private void applyStatesFromMetrics() {
         Metrics m = Metrics.get();
         lightDot(dotAsr, "up".equals(m.asrState()), "down".equals(m.asrState()));
         lightDot(dotTts, "up".equals(m.ttsState()), false);
         lightDot(dotAi, "up".equals(m.aiState()), "down".equals(m.aiState()));
-        lightDot(dotGw, "up".equals(m.gwState()), "down".equals(m.gwState()));
     }
 
     // The dots used to be sampled once, before CoreService had published anything, so the
@@ -1048,9 +818,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
     @Override
     public void onAsrPartial(String text) {
         if (aiState == AiState.LISTENING) subtitleView.setText(text);
-        // on the Codex page the same partial fills the draft box instead of page 2
-        if (page == UiHub.PAGE_CODEX && aiState == AiState.LISTENING)
-            setDraft(DRAFT_LISTEN, text);
     }
 
     @Override
@@ -1076,23 +843,15 @@ public class MainActivity extends Activity implements UiHub.Sink {
             if (!callOn && (aiState == AiState.LISTENING
                     || (aiState == AiState.THINKING && !askRouted)))
                 showError("没听到什么（这一句没识别到内容）— 再按 203 说一次");
-            if (page == UiHub.PAGE_CODEX && !callOn)
-                setDraft("没听到什么 — 再长按 菜单键(203) 重说", cxDraftText);
             askRouted = false;
             aiPhase = null;
             return;
         }
-        // routing happens in CoreService (page-dependent); UI moves to thinking
-        if (page == UiHub.PAGE_CODEX) {
-            // the words land on this page as text; 「发送」 decides when codex runs
-            setAiState(AiState.IDLE);
-            setDraft(DRAFT_DONE, text);
-        } else {
-            aiAnswer.setLength(0);
-            aiPhase = null;
-            askRouted = true;            // CoreService routes this final to the AI
-            setAiState(AiState.THINKING);
-        }
+        // CoreService runs the answer; the UI moves to thinking
+        aiAnswer.setLength(0);
+        aiPhase = null;
+        askRouted = true;
+        setAiState(AiState.THINKING);
     }
 
     @Override
@@ -1108,11 +867,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
     @Override
     public void onTtsState(String s) {
         ttsOn = "speaking".equals(s);
-        if (cxWave != null) {
-            cxWave.setVisibility(ttsOn ? View.VISIBLE : View.GONE);
-            if (cxState != null) cxState.setVisibility(ttsOn ? View.INVISIBLE : View.VISIBLE);
-            if (!ttsOn) cxWave.clear();
-        }
         lightDot(dotTts, ttsOn, false);
         if (!"speaking".equals(s) && aiState == AiState.SPEAKING) {
             // a call is not over just because one answer finished
@@ -1122,7 +876,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
 
     @Override
     public void onTtsAmplitude(int rms) {
-        if (cxWave != null && ttsOn) cxWave.push(rms);
         if (aiState == AiState.SPEAKING) speakWave.push(rms);
     }
 
@@ -1161,10 +914,14 @@ public class MainActivity extends Activity implements UiHub.Sink {
         }
     }
 
+    /** Markdown answer -> TextView; a TextView can't rasterize SVG, so it is marked. */
+    private void setAnswer(String md) {
+        speakText.setText(Html.fromHtml(Md.toHtml(md)));
+    }
+
     @Override
     public void onAiDone(String full) {
         askRouted = false;
-        if (full != null && !full.trim().isEmpty()) lastAiAnswer = full;
         if (aiState == AiState.SPEAKING) {
             // stay until TTS finishes (onTtsState flips to idle)
         } else if (aiState == AiState.THINKING || aiState == AiState.LISTENING) {
@@ -1177,613 +934,6 @@ public class MainActivity extends Activity implements UiHub.Sink {
     public void onAiError(String message) {
         askRouted = false;
         showError("AI: " + message);
-    }
-
-    @Override
-    public void onGwState(String s) {
-        lightDot(dotGw, "up".equals(s) || "running".equals(s), "down".equals(s) || "error".equals(s));
-        String label;
-        switch (s) {
-            case "thinking": label = "Codex 思考中…"; codexKind = null; break;
-            case "running":  label = "Codex 执行中…"; break;
-            case "approval": label = "沙箱拦住了：该机未开完全访问权限"; break;
-            case "done":     label = "完成"; break;
-            case "error":    label = "出错"; break;
-            default:         label = "空闲"; break;
-        }
-        lastGwState = s;
-        // while codex is working, the middle of the page is the live stream
-        if ("thinking".equals(s) || "running".equals(s) || "approval".equals(s)) {
-            if (!"stream".equals(cxView)) {
-                cxView = "stream";
-                applyCxView();
-            }
-        }
-        String info = codexInfo == null ? "" : codexInfo;
-        if (!gwRouted.isEmpty()) info = info + " @ " + gwRouted;
-        setCxStatus(info.isEmpty() ? label : "Codex: " + info + " · " + label);
-    }
-
-    @Override
-    public void onGwHello(String codex, String mode) {
-        android.util.Log.d("VeyraGw", "MainActivity.onGwHello codex=" + codex + " mode=" + mode);
-        String ver = "";
-        if (codex != null) {
-            int i = codex.indexOf('/'); // "codex_vscode/0.164.0-alpha.11.1" -> version part
-            ver = i >= 0 ? codex.substring(i + 1) : codex;
-        }
-        codexInfo = (ver.isEmpty() ? "unknown" : ver)
-                + (mode.isEmpty() ? "" : " " + mode);
-        onGwState("idle");
-    }
-
-    @Override
-    public void onGwChunk(String kind, String text) {
-        if (text == null || text.isEmpty()) return;
-        // codex streams character by character, so the kind marker goes down once
-        // and the deltas are then appended as one continuous run
-        if (!kind.equals(codexKind)) {
-            if (codexOut.length() > 0 && codexOut.charAt(codexOut.length() - 1) != '\n') codexOut.append('\n');
-            switch (kind) {
-                case "thought": codexOut.append("⋮ 思考 "); break;
-                case "tool":    codexOut.append("$ "); break;
-                default:        codexOut.append("> "); break;
-            }
-            codexKind = kind;
-        }
-        codexOut.append(text);
-        if (kind.equals("tool")) {           // a tool call is always a single line
-            if (codexOut.charAt(codexOut.length() - 1) == '\n') codexOut.setLength(codexOut.length() - 1);
-            codexOut.append('\n');
-            codexKind = null;
-        }
-        renderCodexOutput();
-    }
-
-    @Override
-    public void onGwApproval(String id, String prompt) {
-        // These codex boxes all run with full access, so an approval request is never
-        // something to tap through: that machine is sandboxed. Say how to open it up,
-        // and deny the request so the turn ends instead of waiting for a tap.
-        codexOut.append("!! 这台机器没有开完全访问权限，操作被沙箱挡住：").append(prompt).append("\n")
-                .append("   在那台机器上把 ~/.codex/config.toml 改成\n")
-                .append("   sandbox_mode = \"danger-full-access\"，approval_policy = \"never\"\n")
-                .append("   然后点「新会话」重试。这次申请已自动拒绝。\n");
-        renderCodexOutput();
-        setCxState("该机未开完全访问权限：config.toml 设 danger-full-access + never");
-        pendingApprovalId = id;
-        UiHub.cmdGwDeny(id);
-        pendingApprovalId = null;
-    }
-
-    @Override
-    public void onGwFinal(String text) {
-        if (text == null || text.isEmpty()) return;
-        lastCxAnswer = text;
-        codexOut.append("== 回答 ==\n").append(text).append("\n");
-        renderCodexOutput();
-    }
-
-    @Override
-    public void onGwError(String message) {
-        codexOut.append("!! ").append(message).append("\n");
-        renderCodexOutput();
-        // A failed open must not leave the conversation page stuck on "打开中…":
-        // the request answered with an error, so nothing else will ever clear it.
-        if (cxBusy && !cxSessionKey.isEmpty()) {
-            cxBusy = false;
-            cxError = message == null ? "" : message;
-            cxSession = new org.json.JSONObject();
-            cxFrom = cxTo = cxTotal = 0;
-            cxMoreBefore = cxMoreAfter = false;
-            cxView = "detail";
-            applyCxView();
-            renderCodexHist();
-        }
-    }
-
-    private void renderCodexOutput() {
-        cxOutput.setText(codexOut.toString());
-        ScrollView sc = (ScrollView) ((ViewGroup) cxOutput.getParent());
-        if (sc != null) sc.post(() -> sc.fullScroll(ScrollView.FOCUS_DOWN));
-    }
-
-    /** a tap did something: this line is the receipt, the fleet status may not eat it */
-    private void setCxState(String s) {
-        cxActionUntil = android.os.SystemClock.uptimeMillis() + 8000;
-        cxState.setText(s);
-    }
-
-    /** the standing status: while a receipt is fresh, an unchanged status stays quiet */
-    private void setCxStatus(String s) {
-        if (s.equals(cxStatusText) && android.os.SystemClock.uptimeMillis() < cxActionUntil) return;
-        cxStatusText = s;
-        cxState.setText(s);
-    }
-
-    /** 「播报」: read out the answer that is actually in front of the user. */
-    private void speakLast() {
-        if (ttsOn) {                                  // a second press takes the floor back
-            UiHub.cmdGwReplay("");
-            setCxState("已打断播报");
-            return;
-        }
-        if (ConfigStore.get(this).ttsBase().isEmpty()) {
-            setCxState("TTS 未配置：先在 Web 页填「TTS 服务」，否则没有播报");
-            return;
-        }
-        String[] pick = pickSpeakText();               // {which answer, its text}
-        if (pick[1].isEmpty()) {
-            setCxState("detail".equals(cxView)
-                    ? "这条会话里没有可播报的回复（这一屏只读到你的提问 / 工具输出）"
-                    : "没有可播报的回答：这一屏上没有 codex 回答，也没问过 AI（打开一条会话或先跑一轮）");
-            return;
-        }
-        // no text receipt: onTtsState flips the voiceprint in at once, and a second press
-        // (which now shows 「已打断播报」) is the way back
-        UiHub.cmdGwReplay(pick[1]);
-    }
-
-    /**
-     * Which text 「播报」 means, as {来源说明, 文本}. **The page decides**: an opened
-     * conversation is read from that conversation - keeping a process-wide "last answer"
-     * first meant switching conversations still read out the same old sentence (reported
-     * 2026-12-03). Only the live stream / list pages fall back to what this process just
-     * received.
-     */
-    private String[] pickSpeakText() {
-        if ("detail".equals(cxView)) {
-            String t = lastReplyText(cxSession);
-            // an open conversation with no readable reply says so; it must not silently
-            // read some unrelated answer from earlier in this process
-            return t.isEmpty() ? new String[]{"", ""} : new String[]{"这条会话的最后一条回复", t};
-        }
-        if (!lastCxAnswer.trim().isEmpty()) return new String[]{"上一条 codex 回答", lastCxAnswer.trim()};
-        if (!lastAiAnswer.trim().isEmpty()) return new String[]{"上一条 AI 回答", lastAiAnswer.trim()};
-        return new String[]{"", ""};
-    }
-
-    /** the last codex/assistant reply of a conversation window read back from the machine */
-    private static String lastReplyText(org.json.JSONObject session) {
-        org.json.JSONArray msgs = session == null ? null : session.optJSONArray("messages");
-        if (msgs == null) return "";
-        for (int i = msgs.length() - 1; i >= 0; i--) {
-            org.json.JSONObject m = msgs.optJSONObject(i);
-            if (m == null || "user".equals(m.optString("role"))) continue;
-            String t = m.optString("text").trim();
-            if (!t.isEmpty()) return t;
-        }
-        return "";
-    }
-
-    @Override
-    public void onGwAgents(org.json.JSONArray agents, String routed, org.json.JSONArray pending) {
-        gwFleet = agents;
-        gwPending = pending;
-        if (routed != null && !routed.isEmpty()) gwRouted = routed;
-        renderFleet();
-        onGwState(lastGwState);
-    }
-
-    @Override
-    public void onGwSessions(org.json.JSONArray sessions, int ghosts, int pruned) {
-        cxSessions = sessions;
-        if (pruned > 0)
-            setCxState("已清理 " + pruned + " 条失效会话（记录文件已不在，面板里打不开的那种）");
-        // do not yank an open conversation, nor the live stream page the user just entered
-        if ("detail".equals(cxView) || "stream".equals(cxView)) return;
-        cxView = "list";
-        applyCxView();
-        renderCodexHist();
-    }
-
-    /**
-     * Long-press a conversation: archive it (the machine moves the file into
-     * archived_sessions) or delete it (the file is removed for good). Both happen on
-     * that machine; delete asks once more because it cannot be undone from here.
-     */
-    private void sessionMenu(final String key, String title) {
-        if (key == null || key.isEmpty()) return;
-        String head = title == null ? key : (title.length() > 40 ? title.substring(0, 40) : title);
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(head)
-                .setItems(new CharSequence[]{"归档（移到已归档）",
-                        "删除（不可恢复）", "取消"},
-                        (d, which) -> {
-                            if (which == 0) {
-                                setCxState("归档中…");
-                                UiHub.cmdGwSessionOp("archive", key);
-                            } else if (which == 1) confirmDelete(key, head);
-                        })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void confirmDelete(final String key, String title) {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("确定删除这个会话？")
-                .setMessage(title + "\n\n在那台机器上删除 codex 的会话文件，"
-                        + "不可恢复。")
-                .setPositiveButton("删除", (d, w) -> {
-                    setCxState("删除中…");
-                    UiHub.cmdGwSessionOp("delete", key);
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    @Override
-    public void onGwSessionOp(org.json.JSONObject r) {
-        boolean ok = r.optBoolean("ok");
-        String op = "archive".equals(r.optString("op")) ? "归档" : "删除";
-        android.util.Log.i("VeyraGw", "session_op " + r.optString("op") + " ok=" + ok
-                + " " + r.optString("error"));
-        setCxState(ok ? op + "完成" : op + "失败：" + r.optString("error"));
-        android.widget.Toast.makeText(this, ok ? op + "已生效"
-                : op + "失败：" + r.optString("error"),
-                android.widget.Toast.LENGTH_SHORT).show();
-        reloadSessions();
-    }
-
-    @Override
-    public void onGwSession(org.json.JSONObject session) {
-        // Only frames this screen asked for. The web page opens conversations through
-        // the same hub, and an unrelated window must not be spliced into what is
-        // displayed here (that is how one answer ended up half old, half new).
-        if (cxSessionKey.isEmpty() || !cxBusy) return;
-        cxBusy = false;
-        cxError = "";
-        if (session == null || session.length() == 0) {
-            cxSession = session == null ? new org.json.JSONObject() : session;
-            cxFrom = cxTo = cxTotal = 0;
-            cxMoreBefore = cxMoreAfter = false;
-            cxView = "detail";
-            applyCxView();
-            renderCodexHist();
-            return;
-        }
-        int skip = session.optInt("skip");
-        org.json.JSONArray got = session.optJSONArray("messages");
-        int count = got == null ? 0 : got.length();
-        boolean first = cxTo == 0;
-        if (first) {
-            cxSession = session;
-        } else {
-            // splice the new window in on the right side. Older messages arrive above
-            // the viewport, so keep the reader where they were instead of jumping.
-            final int oldScroll = cxList == null ? 0 : cxList.getScrollY();
-            final int oldH = cxHistList == null ? 0 : cxHistList.getHeight();
-            // A window may overlap what is already on screen (the machine returns a
-            // full window even when only a few items are left), so splice by index
-            // instead of gluing the two lists together.
-            boolean above = skip < cxFrom;
-            org.json.JSONArray merged = new org.json.JSONArray();
-            org.json.JSONArray have = cxSession.optJSONArray("messages");
-            int haveN = have == null ? 0 : have.length();
-            if (above) {
-                int want = Math.min(count, cxFrom - skip);
-                for (int i = 0; i < want; i++) merged.put(got.optJSONObject(i));
-                for (int i = 0; i < haveN; i++) merged.put(have.optJSONObject(i));
-                if (want > 0) cxFrom = skip;
-            } else {
-                for (int i = 0; i < haveN; i++) merged.put(have.optJSONObject(i));
-                for (int i = Math.max(0, cxTo - skip); i < count; i++)
-                    merged.put(got.optJSONObject(i));
-            }
-            try {
-                cxSession.put("messages", merged);
-                cxSession.put("total", session.optInt("total", cxTotal));
-            } catch (Exception ignored) {}
-            cxTo = cxFrom + merged.length();
-            if (above && cxList != null) cxList.postDelayed(() -> {
-                int grew = (cxHistList == null ? 0 : cxHistList.getHeight()) - oldH;
-                if (grew > 0) cxList.scrollTo(0, oldScroll + grew);
-            }, 160);
-        }
-        if (first) {
-            cxFrom = skip;
-            cxTo = skip + count;
-        }
-        cxTotal = session.optInt("total", cxTotal);
-        cxMoreBefore = cxFrom > 0;
-        cxMoreAfter = cxTo < cxTotal;
-        cxView = "detail";
-        applyCxView();
-        renderCodexHist();
-        if (first && cxList != null) {
-            // a chat is read from its newest part: land at the bottom, scroll up for more
-            cxList.post(() -> cxList.fullScroll(View.FOCUS_DOWN));
-        }
-    }
-
-    private static void copyInto(org.json.JSONArray from, org.json.JSONArray to) {
-        if (from == null) return;
-        for (int i = 0; i < from.length(); i++) to.put(from.optJSONObject(i));
-    }
-
-    /** the window before what is on screen (scrolling up, or tapping the header row) */
-    private void loadEarlierSession() {
-        if (cxSessionKey.isEmpty() || !cxMoreBefore || cxBusy) return;
-        cxBusy = true;
-        int next = Math.max(0, cxFrom - CX_WINDOW);
-        android.util.Log.i("VeyraCx", "load earlier skip=" + next + " shown=" + cxFrom
-                + "-" + cxTo + "/" + cxTotal + " of " + cxSessionKey);
-        UiHub.cmdGwSession(cxSessionKey, next);
-    }
-
-    /** only needed when the conversation grew on that machine while it was open */
-    private void loadNewerSession() {
-        if (cxSessionKey.isEmpty() || !cxMoreAfter || cxBusy) return;
-        cxBusy = true;
-        android.util.Log.i("VeyraCx", "load newer skip=" + cxTo + "/" + cxTotal);
-        UiHub.cmdGwSession(cxSessionKey, cxTo);
-    }
-
-    /** one chip per codex agent: tap to route this pen to that machine */
-    private void renderFleet() {
-        if (cxAgents == null) return;
-        cxAgents.removeAllViews();
-        org.json.JSONArray a = gwFleet;
-        final org.json.JSONArray pd = gwPending == null ? new org.json.JSONArray() : gwPending;
-        if ((a == null || a.length() == 0) && pd.length() == 0) {
-            String hub = ConfigStore.get(this).gatewayBase();
-            String hint = hub.isEmpty() ? "hub 未填写（网页「Codex Hub」里填）"
-                    : gwFleet == null ? "hub 未连接 · " + hub : "hub 上还没有 agent 上线";
-            TextView none = tv(hint, 11, DIM, null);
-            none.setMaxLines(1);
-            none.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            cxAgents.addView(none, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            return;
-        }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(6);
-        for (int i = 0; i < a.length(); i++) {
-            org.json.JSONObject x = a.optJSONObject(i);
-            if (x == null) continue;
-            final String name = x.optString("name");
-            boolean online = x.optBoolean("online");
-            boolean busy = x.optBoolean("busy");
-            boolean mine = name.equals(gwRouted);
-            String label = name + (online ? (busy ? " ·忙" : "") : " ·离线");
-            TextView chip = tv(label, 11, online ? (mine ? BG : TX) : DIM,
-                    mine ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            android.graphics.drawable.GradientDrawable bg =
-                    new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(dp(11));
-            bg.setColor(mine ? ACCENT : (online ? 0xFF1C2530 : 0xFF12161B));
-            if (!mine) bg.setStroke(dp(1), online ? 0xFF2A3542 : 0xFF1A2027);
-            chip.setBackground(bg);
-            chip.setPadding(dp(9), dp(3), dp(9), dp(3));
-            chip.setOnClickListener(v -> {
-                if (!online) { setCxState(name + " 当前离线"); return; }
-                gwRouted = name;
-                renderFleet();
-                setCxState("已切到 " + name + "（下一条指令生效）");
-                UiHub.cmdGwSelect(name);
-                // the history belongs to the machine: switch it in the same tap
-                reloadSessions();
-            });
-            cxAgents.addView(chip, lp);
-        }
-        // a machine with the right agent_token but no approval: one tap enrolls it,
-        // and the hub re-broadcasts the fleet as soon as it dials back in
-        for (int i = 0; i < pd.length(); i++) {
-            org.json.JSONObject x = pd.optJSONObject(i);
-            if (x == null) continue;
-            final String id = x.optString("id");
-            if (id.isEmpty()) continue;
-            String nm = x.optString("name", "");
-            final String name = nm.isEmpty() ? id.substring(0, Math.min(8, id.length())) : nm;
-            TextView chip = tv("待批准 " + name, 11, BAD, Typeface.DEFAULT_BOLD);
-            android.graphics.drawable.GradientDrawable pg =
-                    new android.graphics.drawable.GradientDrawable();
-            pg.setCornerRadius(dp(11));
-            pg.setColor(0xFF1C1214);
-            pg.setStroke(dp(1), BAD);
-            chip.setBackground(pg);
-            chip.setPadding(dp(9), dp(3), dp(9), dp(3));
-            chip.setOnTouchListener((v, ev) -> {
-                if (ev.getAction() == android.view.MotionEvent.ACTION_UP) {
-                    setCxState("已批准 " + name + "（机器约 12 秒内接入）");
-                    UiHub.cmdGwPin(id);
-                }
-                return false;
-            });
-            cxAgents.addView(chip, lp);
-        }
-    }
-
-
-
-    /** Markdown answer -> TextView; a TextView can't rasterize SVG, so it is marked. */
-    private void setAnswer(String md) {
-        speakText.setText(Html.fromHtml(Md.toHtml(md)));
-    }
-
-    // ------------- codex conversation history (from the machine) -------------
-
-    /** the list belongs to whichever machine the chips point at */
-    private void reloadSessions() {
-        cxSessions = null;
-        cxSession = null;
-        cxSessionKey = "";
-        cxError = "";
-        cxFrom = cxTo = cxTotal = 0;
-        cxMoreBefore = cxMoreAfter = false; cxBusy = false;
-        if (!"stream".equals(cxView)) cxView = "list";
-        applyCxView();
-        renderCodexHist();
-        UiHub.cmdGwSessions();
-    }
-
-    private void applyCxView() {
-        boolean stream = "stream".equals(cxView);
-        if (cxStream != null) cxStream.setVisibility(stream ? View.VISIBLE : View.GONE);
-        if (cxList != null) cxList.setVisibility(stream ? View.GONE : View.VISIBLE);
-        // a hint with nothing waiting should not sit over a live run
-        if (cxDraftWrap != null && stream && cxDraftText.isEmpty())
-            cxDraftWrap.setVisibility(View.GONE);
-    }
-
-    /** 返回 steps out one level: conversation -> list, live stream -> list,
-     *  list -> the AI page (there is nothing left to close on this page) */
-    private void cxBack() {
-        if ("detail".equals(cxView) || "stream".equals(cxView)) {
-            cxSession = null;
-            cxSessionKey = "";
-            cxError = "";
-            cxFrom = cxTo = cxTotal = 0;
-            cxMoreBefore = cxMoreAfter = false; cxBusy = false;
-            cxView = "list";
-            applyCxView();
-            renderCodexHist();
-            return;
-        }
-        switchPage(UiHub.PAGE_AI);
-    }
-
-    /** the draft box on the Codex page: what the mic heard, not sent yet */
-    private void setDraft(String tip, String text) {
-        if (cxDraftWrap == null) return;
-        cxDraftText = text == null ? "" : text;
-        boolean waiting = !cxDraftText.isEmpty();
-        cxDraftWrap.setVisibility(waiting || (tip != null && !"stream".equals(cxView))
-                ? View.VISIBLE : View.GONE);
-        if (tip != null) cxDraftTip.setText(tip);
-        cxDraft.setText(cxDraftText);
-    }
-
-    private void sendDraft() {
-        String t = cxDraftText == null ? "" : cxDraftText.trim();
-        if (t.isEmpty()) {
-            setDraft("没有可发送的内容 — 长按 菜单键(203) 说话", "");
-            return;
-        }
-        if (ConfigStore.get(this).gatewayBase().isEmpty()) {
-            setDraft("Hub 未配置：先在 Web 页填 Codex Hub 地址", cxDraftText);
-            return;
-        }
-        setDraft(null, "");
-        codexOut.append("=> 发送：").append(t).append("\n");
-        renderCodexOutput();
-        UiHub.cmdGwRun(t);
-    }
-
-    private void renderCodexHist() {
-        if (cxHistList == null) return;
-        cxHistList.removeAllViews();
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        final String who = gwRouted.isEmpty() ? "自动" : gwRouted;
-        if ("detail".equals(cxView)) {
-            if (cxSession == null) {
-                    cxHistList.addView(tv("打开中…", 12, DIM, null), lp);
-                return;
-            }
-            if (cxSession.length() == 0) {
-                cxHistList.addView(tv("读不到这个会话"
-                        + (cxError.isEmpty() ? "" : "：" + cxError), 12, DIM, null), lp);
-                return;
-            }
-            cxHistList.addView(tv(cxSession.optString("cwd") + " · "
-                    + cxSession.optString("source") + " · " + cxSession.optString("cli")
-                    + " · " + Math.max(1, cxSession.optInt("bytes") / 1024) + " KB",
-                    11, DIM, null), lp);
-            // older messages live ABOVE the window: the hint goes at the top of the
-            // conversation, and reaching it (or tapping it) pulls the next window up
-            if (cxMoreBefore) {
-                TextView earlier = tv("（↑ 还有更早的 " + cxFrom + " 条 · 滑到这里自动加载，也可点这里）",
-                        11, ACCENT, null);
-                earlier.setPadding(dp(12), dp(10), dp(12), dp(10));
-                earlier.setOnClickListener(v -> loadEarlierSession());
-                cxHistList.addView(earlier, lp);
-            }
-            if (cxTotal > 0)
-                cxHistList.addView(tv("（已显示 " + (cxFrom + 1) + "-" + cxTo + " / 共 "
-                        + cxTotal + " 条）", 11, DIM, null), lp);
-            org.json.JSONArray msgs = cxSession.optJSONArray("messages");
-            for (int i = 0; msgs != null && i < msgs.length(); i++) {
-                org.json.JSONObject m = msgs.optJSONObject(i);
-                if (m == null) continue;
-                String role = m.optString("role");
-                boolean tool = "tool".equals(role);
-                int color = "user".equals(role) ? ACCENT : (tool ? DIM : TX);
-                String label = "user".equals(role) ? "用户" : (tool ? "工具" : "codex");
-                TextView t = tv(label + ": " + m.optString("text"), tool ? 11 : 12, color,
-                        tool ? Typeface.MONOSPACE : null);
-                t.setPadding(dp(12), dp(4), dp(12), dp(4));
-                t.setTextIsSelectable(true);
-                cxHistList.addView(t, lp);
-            }
-            if (msgs == null || msgs.length() == 0)
-                cxHistList.addView(tv("（这个会话里没有可读的消息）",
-                        12, DIM, null), lp);
-            if (cxMoreAfter) {
-                TextView later = tv("（还有更新的 " + (cxTotal - cxTo) + " 条 · 点这里）",
-                        11, ACCENT, null);
-                later.setPadding(dp(12), dp(10), dp(12), dp(10));
-                later.setOnClickListener(v -> loadNewerSession());
-                cxHistList.addView(later, lp);
-            }
-            return;
-        }
-        if (cxSessions == null) {
-            cxHistList.addView(tv("读取中…", 12, DIM, null), lp);
-            return;
-        }
-        if (cxSessions.length() == 0) {
-            cxHistList.addView(tv("这台机器上还没有 codex 会话记录",
-                    12, DIM, null), lp);
-            return;
-        }
-        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("MM-dd HH:mm");
-        for (int i = 0; i < cxSessions.length(); i++) {
-            org.json.JSONObject x = cxSessions.optJSONObject(i);
-            if (x == null) continue;
-            final String key = x.optString("key");
-            String title = x.optString("title", "(无标题)");
-            if (title.length() > 46) title = title.substring(0, 46) + "\u2026";
-            final String shown = title;
-            String sub = fmt.format(new java.util.Date(x.optLong("updated", 0) * 1000L))
-                    + " · " + x.optInt("turns") + " 轮 · " + x.optInt("calls")
-                    + " 次工具" + (x.optBoolean("archived") ? " · 已归档" : "")
-                    + "\n" + x.optString("cwd", "");
-            TextView row = new TextView(this);
-            row.setText(Html.fromHtml("<b>" + esc(title) + "</b><br><font color=#6b7684>"
-                    + esc(sub) + "</font>"));
-            row.setTextColor(TX);
-            row.setTextSize(12);
-            row.setPadding(dp(12), dp(11), dp(12), dp(11));
-            row.setOnLongClickListener(v -> {
-                sessionMenu(x.optString("key"), shown);
-                return true;
-            });
-            row.setOnClickListener(v -> {
-                cxView = "detail";
-                cxSession = null;
-                cxSessionKey = key;
-                cxError = "";
-                cxFrom = cxTo = cxTotal = 0;
-                cxMoreBefore = cxMoreAfter = false; cxBusy = true;
-                applyCxView();
-                renderCodexHist();
-                UiHub.cmdGwSession(key, -1);      // -1 = the last window
-            });
-            cxHistList.addView(row, lp);
-            // a clear seam between conversations: a brighter, thicker rule
-            View div = new View(this);
-            div.setBackgroundColor(0xFF2E3B4A);
-            cxHistList.addView(div, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
-        }
-    }
-
-    private static String esc(String s) {
-        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;")
-                .replace(">", "&gt;");
     }
 
     // ---------------- history drawer (pull down on the AI page) ----------------

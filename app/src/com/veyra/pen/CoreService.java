@@ -9,11 +9,13 @@ import android.os.IBinder;
 import android.util.Log;
 
 /**
- * Foreground service hosting: web server + ASR link + TTS engine + AI client
- * + gateway client. Orchestrates the voice pipeline:
+ * Foreground service hosting: web server + ASR link + TTS engine + AI client.
+ * Orchestrates the voice pipeline:
  *
- *   ASR final --(AI page)-->  AiClient tokens --> sentence-bridge --> TtsEngine
- *   ASR final --(Codex page)--> draft text on screen --「发送」--> GatewayClient run
+ *   ASR final -->  AiClient tokens (history + MCP tools) --> sentence bridge --> TtsEngine
+ *
+ * The hub/gateway WSS client and the Codex page it drove are gone (2026-12-16):
+ * the pen only speaks to the AI gateway over HTTP and to MCP servers.
  */
 public class CoreService extends android.app.Service {
 
@@ -24,10 +26,13 @@ public class CoreService extends android.app.Service {
     private EchoCanceler echo;
     private TtsEngine tts;
     private AiClient ai;
-    private GatewayClient gw;
 
     private final StringBuilder aiStream = new StringBuilder();
     private boolean aiSpeaking;
+    /** the streamed answer turned into inline tool-call markup: stop reading it out */
+    private boolean streamMarked;
+    /** characters already handed to the streaming TTS this round */
+    private int streamSpokeChars;
     /** a generation round owns the AiClient callback from ask() until done/error */
     private volatile boolean roundActive;
     /** one web text-chat waiting for the answer of doAiAsk (the web serialises its own requests) */
@@ -42,12 +47,6 @@ public class CoreService extends android.app.Service {
     // static: a CoreService restart (crash + auto restart) must not forget which
     // page the UI is on, otherwise voice output is routed to the wrong client
     private static volatile int currentPage = UiHub.PAGE_AI;
-    private volatile String lastCodexText = "";
-    /** the instruction that produced lastCodexText, so the pair lands in the log */
-    private volatile String lastCodexPrompt = "";
-    /** a web history query waiting for the hub to answer (the page is serial) */
-    private volatile java.util.concurrent.CountDownLatch sessLatch;
-    private volatile String sessAnswer = "";
 
     @Override
     public void onCreate() {
@@ -80,7 +79,6 @@ public class CoreService extends android.app.Service {
         ai = new AiClient(this);
         ai.loadHistory();
         ai.loadLog();
-        gw = new GatewayClient(this, gwCallback());
 
         UiHub.setCmd(new UiHub.Cmd() {
             @Override public void setCurrentPage(int page) { currentPage = page; }
@@ -166,37 +164,12 @@ public class CoreService extends android.app.Service {
             @Override public void aiClearHistory() {
                 ai.clearHistory();
             }
-            @Override public void gwRun(String text) {
-                if (!gw.isUp()) {
-                    UiHub.fireGwError("Gateway 未连接");
-                    return;
-                }
-                lastCodexPrompt = text;
-                aiStream.setLength(0);
-                gw.run(text);
-            }
-            @Override public void gwSessions()         { gw.requestSessions(30); }
-            @Override public void gwSession(String k, int skip) { gw.requestSession(k, skip); }
-            @Override public void gwSessionOp(String action, String k) {
-                gw.requestSessionOp(action, k);
-            }
-            @Override public void gwPin(String id)     { hubCall("/api/pin", id); }
-            @Override public void gwReject(String id)  { hubCall("/api/pending_reject", id); }
-            @Override public void gwUnpin(String id)   { hubCall("/api/unpin", id); }
-            @Override public void gwApprove(String id) { gw.approve(id); }
-            @Override public void gwDeny(String id)    { gw.deny(id); }
-            @Override public void gwStop()            { gw.stop(); }
-            @Override public void gwReset()           { gw.reset(); }
-            @Override public void gwSelect(String agent) {
-                gw.selectAgent(agent);
-            }
-            @Override public void gwReplay(String text) {
+            @Override public void speakLast(String text) {
                 // a second press cuts the speaker off, like the physical replay key
                 if (tts.isSpeaking()) { dropGeneration(); tts.stop(); return; }
                 // the screen knows which answer is on it, so the button says out loud
                 // exactly that text - not whatever this service happens to remember
                 String t = text == null ? "" : text.trim();
-                if (t.isEmpty()) t = lastCodexText == null ? "" : lastCodexText.trim();
                 if (!t.isEmpty()) tts.speak(t);
                 // nothing to read out: fall back to the last thing that was spoken at all
                 else tts.replay();
@@ -211,7 +184,6 @@ public class CoreService extends android.app.Service {
         if (web.start(cfg.webPort())) Log.i("CoreService", "web started");
 
         asr.refresh();
-        gw.refresh();
         ai.refresh();
         tts.refresh();
         ai.warmupMcp();
@@ -231,7 +203,6 @@ public class CoreService extends android.app.Service {
         if (asr != null) asr.destroy();
         if (tts != null) tts.destroy();
         if (ai != null) ai.cancel();
-        if (gw != null) gw.destroy();
         if (web != null) web.stop();
         super.onDestroy();
     }
@@ -250,7 +221,6 @@ public class CoreService extends android.app.Service {
             if (!web.start(p)) Log.w("CoreService", "web port switch failed");
         }
         asr.refresh();
-        gw.refresh();
         ai.refresh();
         tts.refresh();
         ai.warmupMcp();
@@ -275,14 +245,8 @@ public class CoreService extends android.app.Service {
                 UiHub.fireAsrFinal(t);
                 if (t == null || t.trim().isEmpty()) return;
                 String txt = t.trim();
-                Log.d("CoreService", "asr final -> page=" + currentPage
-                        + " codex=" + (currentPage == UiHub.PAGE_CODEX)
-                        + " gwUp=" + gw.isUp() + " text=" + abbrev(txt));
-                if (currentPage == UiHub.PAGE_CODEX) {
-                    // the Codex page keeps the words as on-screen text; the user
-                    // reads them and presses 「发送」 before anything runs there
-                    Log.d("CoreService", "asr final on codex page: held as draft text");
-                } else doAiAsk(txt);
+                Log.d("CoreService", "asr final -> page=" + currentPage + " text=" + abbrev(txt));
+                doAiAsk(txt);
             }
         };
     }
@@ -339,12 +303,28 @@ public class CoreService extends android.app.Service {
         ai.tagNextTurn(chatWaiter != null ? "网页" : "语音");
         aiStream.setLength(0);
         aiSpeaking = false;
+        streamMarked = false;
+        streamSpokeChars = 0;
         roundActive = true;
         ai.ask(text, new AiClient.Callback() {
             @Override
             public void onToken(String delta) {
                 if (delta == null) return;
                 aiStream.append(delta);
+                if (!streamMarked) {
+                    int at = AiClient.callMarkupIndex(aiStream.toString());
+                    if (at >= 0) {
+                        // keep whatever prose came before the tag, drop the tag and the rest
+                        if (at > 0) {
+                            String keep = aiStream.substring(0, at);
+                            aiStream.setLength(0);
+                            aiStream.append(keep);
+                        } else aiStream.setLength(0);
+                        streamMarked = true;
+                        Log.i("CoreService", "answer went into inline tool-call markup:"
+                                + " not speaking the rest of this round");
+                    }
+                }
                 if (ConfigStore.get(CoreService.this).autoTts() && !aiSpeaking) {
                     aiSpeaking = true;
                     tts.beginStream();
@@ -367,7 +347,10 @@ public class CoreService extends android.app.Service {
                     int unemitted = n - start;
                     aiStream.delete(0, n - unemitted);
                     for (String s : TtsEngine.takeSentences(buf)) {
-                        if (!s.isEmpty()) tts.appendStream(s);
+                        if (!s.isEmpty() && !streamMarked) {
+                            streamSpokeChars += s.length();
+                            tts.appendStream(s);
+                        }
                     }
                 }
                 UiHub.fireAiToken(delta);
@@ -377,12 +360,18 @@ public class CoreService extends android.app.Service {
             public void onDone(String full) {
                 roundActive = false;
                 if (aiSpeaking) {
-                    if (aiStream.length() > 0) {
+                    if (aiStream.length() > 0 && !streamMarked) {
+                        streamSpokeChars += aiStream.length();
                         tts.appendStream(aiStream.toString());
-                        aiStream.setLength(0);
                     }
+                    aiStream.setLength(0);
                     tts.endStream();
                 }
+                // the whole round was markup (AiClient replaces it with an honest sentence):
+                // saying nothing would feel like the pen froze, so read that final text out
+                if (streamSpokeChars == 0 && ConfigStore.get(CoreService.this).autoTts()
+                        && full != null && !full.trim().isEmpty())
+                    tts.speak(full.trim());
                 resolveChat(full, null);
                 UiHub.fireAiDone(full);
             }
@@ -402,6 +391,7 @@ public class CoreService extends android.app.Service {
                     aiSpeaking = false;
                 }
                 aiStream.setLength(0);
+                streamMarked = false;
                 resolveChat(null, message);
                 UiHub.fireAiError(message);
             }
@@ -439,222 +429,5 @@ public class CoreService extends android.app.Service {
             @Override public void onAmplitude(int rms) { UiHub.fireTtsAmplitude(rms); }
             @Override public void onFirstChunk(long ms) { }
         };
-    }
-
-    // ---------------- gateway ----------------
-
-    private GatewayClient.Callback gwCallback() {
-        return new GatewayClient.Callback() {
-            @Override public void onState(String s)      { }
-            @Override public void onHello(String c, String m) { UiHub.fireGwHello(c, m); }
-            @Override public void onGwState(String s)    { UiHub.fireGwState(s); }
-            @Override public void onChunk(String k, String t) { UiHub.fireGwChunk(k, t); }
-            @Override public void onApproval(String id, String p) {
-                UiHub.fireGwApproval(id, p);
-            }
-            @Override public void onFinal(String text) {
-                if (text != null) lastCodexText = text;
-                // codex keeps its own history on the machine (Codex page); the AI
-                // transcript on page 2 stays what the assistant said
-                UiHub.fireGwFinal(text);
-                if (ConfigStore.get(CoreService.this).autoTts()
-                        && text != null && !text.trim().isEmpty()) {
-                    tts.speak(text.trim());
-                }
-            }
-            @Override public void onError(String m)     { UiHub.fireGwError(m); releaseSess(m); }
-            @Override public void onSessionOp(org.json.JSONObject r) {
-                UiHub.fireGwSessionOp(r);
-                answerSess(r.toString());
-            }
-            @Override public void onSessions(org.json.JSONArray a, int ghosts,
-                                             int pruned) {
-                UiHub.fireGwSessions(a, ghosts, pruned);
-                String json;
-                try {
-                    json = new org.json.JSONObject().put("ok", true)
-                            .put("sessions", a)
-                            .put("ghosts", ghosts).put("pruned", pruned).toString();
-                } catch (Exception e) {
-                    json = "{}";
-                }
-                answerSess(json);
-            }
-            @Override public void onSession(org.json.JSONObject o) {
-                UiHub.fireGwSession(o);
-                String json;
-                try {
-                    json = o.length() == 0
-                            ? new org.json.JSONObject().put("ok", false)
-                                    .put("error", "读不到这个会话").toString()
-                            : new org.json.JSONObject().put("ok", true)
-                                    .put("session", o).toString();
-                } catch (Exception e) {
-                    json = "{}";
-                }
-                answerSess(json);
-            }
-            @Override public void onAgents(org.json.JSONArray a, String routed,
-                                          org.json.JSONArray pd) {
-                UiHub.fireGwAgents(a, routed, pd);
-            }
-        };
-    }
-
-    private void gwRun(String text) {
-        if (!gw.isUp()) {
-            UiHub.fireGwError("Gateway 未连接");
-            return;
-        }
-        aiStream.setLength(0);
-        lastCodexPrompt = text;
-        gw.run(text);
-    }
-
-    /** approve / revoke a hub machine through the hub's own HTTP API */
-    private void hubCall(String api, String agentId) {
-        if (agentId == null || agentId.isEmpty()) return;
-        new Thread(() -> {
-            String enc;
-            try { enc = java.net.URLEncoder.encode(agentId, "utf-8"); }
-            catch (Exception e) { enc = agentId; }
-            String body = gw.hubApi(api + "?agent_id=" + enc);
-            Log.i("CoreService", "hubCall " + api + " " + agentId + " -> " + body);
-            boolean ok;
-            try {
-                ok = new org.json.JSONObject(body).optBoolean("ok");
-            } catch (Exception e) {
-                ok = false;
-            }
-            if (ok) {
-                if (api.equals("/api/pin"))
-                    UiHub.fireGwState("已批准，机器 ~12s 内接入");
-            } else {
-                UiHub.fireGwError("Hub 操作失败：" + body);
-            }
-        }, "hubapi").start();
-    }
-
-    /** the hub fleet as the WS last reported it, for the web page */
-    public String hubFleetJson() {
-        try {
-            return new org.json.JSONObject()
-                    .put("agents", gw.fleet())
-                    .put("pending", gw.pendingFleet())
-                    .put("agent", gw.agentName())
-                    .put("up", gw.isUp()).toString();
-        } catch (Exception e) {
-            return "{\"agents\":[],\"pending\":[]}";
-        }
-    }
-
-    /** passthrough for the web page: GET the hub API (/api/agents, /api/pin ...) */
-    public String hubApi(String pathAndQuery) { return gw.hubApi(pathAndQuery); }
-
-    /** the machine this pen is routed to, as the hub last told us */
-    public String hubAgentName() { return gw.agentName(); }
-
-    /** re-read the hub fleet so the web page cannot show a list older than its click */
-    public void hubRefreshFleet() { gw.refreshFleet(); }
-
-    /** route this pen (and its later runs) to one machine of the hub fleet */
-    public void hubSelect(String agent) { gw.selectAgent(agent); }
-
-    /**
-     * POST /api/codex/sessions: the codex conversations already on the routed
-     * machine. Blocks briefly for the hub's reply -- the page asks, the answer is a
-     * filesystem read on that machine, nothing is executed.
-     */
-    public String webSessions() { return webAskHistory(true, 0); }
-
-    /**
-     * POST /api/codex/archive | /api/codex/delete {key}: the machine does it to its
-     * own session files; this waits for its confirmation so the page can be honest.
-     */
-    public String webSessionOp(String action, String key) {
-        if (key == null || key.isEmpty()) return errJson("缺 key");
-        sessLatchOp = action;
-        return webAskOp(action, key);
-    }
-
-    private volatile String sessLatchOp = "";
-
-    private String errJson(String msg) {
-        try {
-            return new org.json.JSONObject().put("ok", false).put("error", msg).toString();
-        } catch (Exception e) {
-            return "{}";
-        }
-    }
-
-    private String webAskOp(String action, String key) {
-        if (!gw.isUp()) return errJson("Hub 未连接");
-        sessAnswer = "";
-        java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
-        sessLatch = l;
-        gw.requestSessionOp(action, key);
-        try {
-            if (!l.await(10000, java.util.concurrent.TimeUnit.MILLISECONDS))
-                return errJson("等待机器响应超时");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return errJson("等待被中断");
-        } finally {
-            sessLatch = null;
-        }
-        return sessAnswer.isEmpty() ? errJson("没有返回") : sessAnswer;
-    }
-
-    /**
-     * POST /api/codex/session {key, skip}: open one of them, or pull the next window
-     * of an already open conversation (skip = how many items the page has rendered).
-     */
-    public String webSession(String key, int skip) {
-        if (key == null || key.isEmpty()) return "{\"ok\":false,\"error\":\"缺 key\"}";
-        sessPendingKey = key;
-        sessPendingSkip = skip;          // -1 = the last window (read a chat from the end)
-        return webAskHistory(false, 0);
-    }
-
-    public String webSession(String key) { return webSession(key, 0); }
-
-    private volatile String sessPendingKey = "";
-    private volatile int sessPendingSkip = 0;
-
-    private String webAskHistory(boolean list, int unused) {
-        if (!gw.isUp()) return "{\"ok\":false,\"error\":\"Hub 未连接\"}";
-        sessAnswer = "";
-        java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
-        sessLatch = l;
-        if (list) gw.requestSessions(40);
-        else gw.requestSession(sessPendingKey, sessPendingSkip);
-        try {
-            if (!l.await(10000, java.util.concurrent.TimeUnit.MILLISECONDS))
-                return "{\"ok\":false,\"error\":\"等待机器响应超时\"}";
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "{\"ok\":false,\"error\":\"等待被中断\"}";
-        } finally {
-            sessLatch = null;
-        }
-        return sessAnswer.isEmpty() ? "{\"ok\":false,\"error\":\"没有返回\"}" : sessAnswer;
-    }
-
-    private void answerSess(String json) {
-        sessAnswer = json;
-        java.util.concurrent.CountDownLatch l = sessLatch;
-        if (l != null) l.countDown();
-    }
-
-    private void releaseSess(String error) {
-        java.util.concurrent.CountDownLatch l = sessLatch;
-        if (l == null) return;
-        try {
-            sessAnswer = new org.json.JSONObject().put("ok", false)
-                    .put("error", error == null ? "失败" : error).toString();
-        } catch (Exception e) {
-            sessAnswer = "{\"ok\":false,\"error\":\"失败\"}";
-        }
-        l.countDown();
     }
 }

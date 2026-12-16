@@ -229,7 +229,7 @@ public class WebServer {
                 JSONObject o = new JSONObject(body);
                 ConfigStore cfg = ConfigStore.get(ctx);
                 for (String k : new String[]{"asr_base", "tts_base", "ai_base", "ai_model",
-                        "ai_key", "gateway_base", "gateway_token", "gateway_agent",
+                        "ai_key",
                         "dns_override",
                         "tts_voice", "tts_speed", "auto_tts", "web_port",
                         "web_pass",
@@ -280,32 +280,10 @@ public class WebServer {
                 return json(callDebug(body));
             if (method.equals("POST") && path.equals("/api/speak"))
                 return json(speakNow(body));
-            if (method.equals("POST") && path.equals("/api/codex"))
-                return json(codexSend(body));
-            if (method.equals("POST") && path.equals("/api/codex/sessions"))
-                return coreSessions(body);
-            if (method.equals("POST") && path.equals("/api/codex/session"))
-                return coreSession(body);
-            if (method.equals("POST") && path.equals("/api/codex/archive"))
-                return coreSessionOp(body, "archive");
-            if (method.equals("POST") && path.equals("/api/codex/delete"))
-                return coreSessionOp(body, "delete");
             if (method.equals("POST") && path.equals("/api/history_clear"))
                 return json(clearHistory());
             if (method.equals("GET") && path.equals("/api/history"))
                 return json(historyLog());
-            if (method.equals("GET") && path.equals("/api/hub/agents"))
-                return json(hubAgents());
-            if (method.equals("POST") && path.equals("/api/hub/pin"))
-                return json(hubAct(body, "/api/pin"));
-            if (method.equals("POST") && path.equals("/api/hub/reject"))
-                return json(hubAct(body, "/api/pending_reject"));
-            if (method.equals("POST") && path.equals("/api/hub/unpin"))
-                return json(hubAct(body, "/api/unpin"));
-            if (method.equals("POST") && path.equals("/api/hub/select"))
-                return json(hubPick(body));
-            if (method.equals("POST") && path.equals("/api/hub/forget"))
-                return json(hubAct(body, "/api/forget"));
             if (method.equals("GET") && path.equals("/api/frpc"))
                 return json(frpcGet());
             if (method.equals("POST") && path.equals("/api/frpc"))
@@ -319,32 +297,7 @@ public class WebServer {
         }
     }
 
-    // ---------------- codex history on the machine ----------------
-
-    /** POST /api/codex/sessions: the conversations codex already has on that box. */
-    private Response coreSessions(String body) throws Exception {
-        CoreService c = core;
-        if (c == null) return json(new JSONObject().put("ok", false).put("error", "服务未就绪"));
-        return json(new JSONObject(c.webSessions()));
-    }
-
-    /** POST /api/codex/session {key, skip}: open a conversation, or the next window. */
-    private Response coreSession(String body) throws Exception {
-        CoreService c = core;
-        if (c == null) return json(new JSONObject().put("ok", false).put("error", "服务未就绪"));
-        JSONObject b = new JSONObject(body == null ? "{}" : body);
-        return json(new JSONObject(c.webSession(b.optString("key"), b.optInt("skip", 0))));
-    }
-
-    /** POST /api/codex/archive | /api/codex/delete {key}: act on that machine. */
-    private Response coreSessionOp(String body, String action) throws Exception {
-        CoreService c = core;
-        if (c == null) return json(new JSONObject().put("ok", false).put("error", "服务未就绪"));
-        String key = new JSONObject(body == null ? "{}" : body).optString("key");
-        return json(new JSONObject(c.webSessionOp(action, key)));
-    }
-
-    // ---------------- transcript + hub machines ----------------
+    // ---------------- transcript ----------------
 
     /**
      * GET /api/history: every exchange this pen has had -- spoken turns, web turns
@@ -371,100 +324,7 @@ public class WebServer {
         try { return Long.parseLong(s); } catch (Exception e) { return 0L; }
     }
 
-    /**
-     * GET /api/hub/agents: the fleet as the hub describes it right now. The WS copy
-     * is only pushed on events, so its "离线（ns 前）" ages and anything that
-     * happened while this pen was disconnected stays invisible -- approve/unpin/forget
-     * then look like a dead button. Ask the hub over HTTP first and fall back to the
-     * pushed copy only when that request fails.
-     */
-    private JSONObject hubAgents() throws Exception {
-        CoreService c = core;
-        JSONObject r = new JSONObject();
-        if (c == null) {
-            r.put("ok", false);
-            r.put("error", "服务未就绪");
-            return r;
-        }
-        try {
-            JSONObject live = new JSONObject(c.hubApi("/api/agents"));
-            if (live.has("agents")) {
-                r.put("ok", true);
-                r.put("source", "http");
-                r.put("agents", live.optJSONArray("agents"));
-                r.put("pending", live.optJSONArray("pending"));
-                r.put("enrolment", live.optString("enrolment"));
-                r.put("agent", c.hubAgentName());
-                return r;
-            }
-            if (live.has("error")) r.put("error", live.optString("error"));
-        } catch (Exception ignored) { /* fall through to the pushed copy */ }
-        JSONObject cached = new JSONObject(c.hubFleetJson());
-        r.put("ok", cached.optInt("up", 0) == 1
-                || cached.optJSONArray("agents").length() > 0
-                || cached.optJSONArray("pending").length() > 0);
-        r.put("source", "ws");
-        r.put("agents", cached.optJSONArray("agents"));
-        r.put("pending", cached.optJSONArray("pending"));
-        r.put("agent", cached.optString("agent"));
-        return r;
-    }
-
-    /**
-     * POST /api/hub/select {agent}: drive one machine of the fleet. This is a WS
-     * command (the hub routes every later run to that agent), and it is persisted
-     * as gateway_agent so a reconnect lands on the same machine.
-     */
-    private JSONObject hubPick(String body) throws Exception {
-        CoreService c = core;
-        JSONObject r = new JSONObject();
-        if (c == null) return r.put("ok", false).put("error", "服务未就绪");
-        String agent = new JSONObject(body == null ? "{}" : body).optString("agent");
-        ConfigStore.get(ctx).set("gateway_agent", agent);
-        c.hubSelect(agent);
-        return r.put("ok", true).put("agent", agent);
-    }
-
-    /** POST /api/hub/pin|reject|unpin {agent_id}: approve or revoke a codex box. */
-    private JSONObject hubAct(String body, String api) throws Exception {
-        CoreService c = core;
-        if (c == null) return new JSONObject().put("ok", false).put("error", "服务未就绪");
-        String id = new JSONObject(body == null ? "{}" : body).optString("agent_id");
-        if (id.isEmpty()) return new JSONObject().put("ok", false).put("error", "缺 agent_id");
-        try {
-            id = java.net.URLEncoder.encode(id, "utf-8");
-        } catch (Exception ignored) {}
-        JSONObject r = new JSONObject(c.hubApi(api + "?agent_id=" + id));
-        Log.i("WebServer", "hubAct " + api + " " + id + " -> " + r);
-        // the page redraws the fleet straight after this: refresh the pushed copy too,
-        // so the chip, the metrics and the table all agree with the hub
-        if (r.optBoolean("ok")) c.hubRefreshFleet();
-        return r;
-    }
-
     // ---------------- payload ----------------
-
-    /**
-     * POST /api/codex {text}: hand an instruction to the codex hub -- the same
-     * route a spoken request takes on the pen's Codex page. The answer streams to
-     * the pen screen (and back through /api/metrics), so this only reports whether
-     * the hub was reachable enough to accept the send.
-     */
-    private JSONObject codexSend(String body) {
-        JSONObject r = new JSONObject();
-        try {
-            String text = (body == null || body.isEmpty()) ? "" : new JSONObject(body).optString("text", "");
-            if (text.trim().isEmpty()) return r.put("ok", false).put("detail", "text 为空");
-            if (ConfigStore.get(ctx).gatewayBase().isEmpty())
-                return r.put("ok", false).put("detail", "Hub 地址未填写");
-            UiHub.cmdGwRun(text.trim());
-            r.put("ok", true).put("chars", text.trim().length())
-             .put("detail", "已送出，结果在笔上 Codex 页滚动显示");
-        } catch (Exception e) {
-            try { r.put("ok", false).put("detail", String.valueOf(e)); } catch (Exception ignored) {}
-        }
-        return r;
-    }
 
     /**
      * POST /api/speak {text}: read text aloud on the pen (empty text replays the last
@@ -518,12 +378,6 @@ public class WebServer {
             o.put("st_asr", mapState(s.asrState));
             o.put("st_tts", mapState(s.ttsState));
             o.put("st_ai", mapState(s.aiState));
-            o.put("st_gw", mapState(s.gwState));
-            o.put("gw_agent", s.gwAgent);
-            o.put("gw_agents", s.gwAgents);
-            o.put("gw_online", s.gwOnline);
-            o.put("gw_reason", s.gwReason);
-            o.put("cx_sessions", s.cxSessions);
             o.put("st_mcp", mapState(s.mcpState));
             // call mode is a property of the mic, not of the ASR socket
             o.put("st_call", callActive() ? "on" : "off");
@@ -1121,75 +975,6 @@ public class WebServer {
                          .put("detail", why != null ? why
                                  : (empty ? "chat ok（正文为空，模型只回了思考字段）" : "chat ok"));
                     }
-                    break;
-                }
-                case "gateway": {
-                    String url = Ws.ws(cfg.gatewayBase());
-                    if (url.isEmpty()) return r.put("ok", false).put("detail", "Hub 地址未填写");
-                    // HttpUrl.parse() refuses ws://, so ask with the http equivalent
-                    okhttp3.HttpUrl hu = okhttp3.HttpUrl.parse(Ws.http(cfg.gatewayBase()));
-                    String dnsInfo = hu == null ? "" : VeyraDns.describe(hu.host());
-                    final JSONObject[] got = {new JSONObject()};
-                    final String[] fail = {""};
-                    final Object lock = new Object();
-                    // a public hub asks for pen_token (ConfigStore: gateway_token)
-                    String hello = "{\"type\":\"hello\"}";
-                    try {
-                        JSONObject h = new JSONObject();
-                        h.put("type", "hello");
-                        if (!cfg.gatewayToken().isEmpty()) h.put("token", cfg.gatewayToken());
-                        if (!cfg.gatewayAgent().isEmpty()) h.put("agent", cfg.gatewayAgent());
-                        hello = h.toString();
-                    } catch (org.json.JSONException ignored) {}
-                    final String helloMsg = hello;
-                    WebSocket ws = HTTP.newWebSocket(new Request.Builder().url(url).build(),
-                            new WebSocketListener() {
-                                @Override public void onOpen(WebSocket w, okhttp3.Response resp) {
-                                    w.send(helloMsg);
-                                }
-                                @Override public void onMessage(WebSocket w, String text) {
-                                    try { got[0] = new JSONObject(text); } catch (Exception ignored) {}
-                                    synchronized (lock) { lock.notifyAll(); }
-                                }
-                                @Override public void onFailure(WebSocket w, Throwable t, okhttp3.Response resp) {
-                                    fail[0] = (t == null ? "?" : t.getClass().getSimpleName() + ": " + t.getMessage())
-                                            + (resp == null ? "" : " http=" + resp.code());
-                                    synchronized (lock) { lock.notifyAll(); }
-                                }
-                            });
-                    synchronized (lock) { lock.wait(8000); }
-                    long ms = System.currentTimeMillis() - t0;
-                    r.put("dns", dnsInfo);
-                    if (dnsInfo.startsWith("198.18.") || dnsInfo.startsWith("198.19."))
-                        r.put("hint", "DNS 被本地代理劫持（fake-ip 198.18.x.x）：在「DNS 覆盖」里把域名钉到真实 IP");
-                    if (got[0].has("codex") || got[0].has("mode")) {
-                        org.json.JSONArray ag = got[0].optJSONArray("agents");
-                        StringBuilder names = new StringBuilder();
-                        int online = 0;
-                        if (ag != null) {
-                            for (int i = 0; i < ag.length(); i++) {
-                                JSONObject x = ag.optJSONObject(i);
-                                if (x == null) continue;
-                                if (x.optBoolean("online")) online++;
-                                if (names.length() > 0) names.append('/');
-                                names.append(x.optString("name")).append(x.optBoolean("online") ? "" : "(离线)");
-                            }
-                        }
-                        r.put("ok", true).put("ms", ms)
-                         .put("codex", got[0].optString("codex"))
-                         .put("mode", got[0].optString("mode"))
-                         .put("agents", ag == null ? new org.json.JSONArray() : ag)
-                         .put("agent", got[0].optString("agent"))
-                         .put("detail", ag == null ? "hello_ok（旧版单进程 gateway）"
-                                 : "hub ok · " + online + " 台 agent 在线：" + names);
-                    } else if (!fail[0].isEmpty()) {
-                        r.put("ok", false).put("ms", ms).put("error", fail[0]).put("dns", dnsInfo)
-                         .put("detail", "握手失败：" + fail[0]);
-                    } else {
-                        r.put("ok", false).put("ms", ms)
-                         .put("detail", "连上了但 hello_ok 里没有 codex/mode（hub 版本过旧？）");
-                    }
-                    ws.cancel();
                     break;
                 }
                 case "mcp": {

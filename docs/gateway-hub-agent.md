@@ -1,3 +1,10 @@
+# ⚠️ 已停用（2026-12-16）
+
+笔端不再连 hub：`GatewayClient`（WSS）、第③页 Codex UI、`/api/codex*`、`/api/hub/*` 与
+`gateway_base / gateway_token / gateway_agent` 三个配置项已从 App 移除（这条通路长期连不上——
+`hub.20010327.xyz` 没有 DNS 记录——而真正在用的是「AI + MCP 工具」）。
+下面的内容保留给 `gateway/` 服务端本身：要复活这条通路就照它重新接，不想要就把仓库里的 `gateway/`
+整目录删掉。
 # Codex 通路：hub + agent（Beszel 式重构）
 
 把原来「笔 ↔ 单进程 gateway」拆成 **一个 hub + N 个 agent**：hub 部署在云服务器上，

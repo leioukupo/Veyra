@@ -621,6 +621,22 @@ public class AiClient {
             "<parameter", "</function>", "</tool_call", "<|tool", "</tool>",
     };
 
+    /**
+     * Where an inline tool call starts inside a streamed answer, or -1. The stream bridge
+     * cuts the answer there: everything from the marker on is markup the model wrote for a
+     * parser, not something the speaker should read (2026-12-16: it read out "<parameter"
+     * and "=uri>core://tools/weather" because the sentence splitter cut the tag in half).
+     */
+    static int callMarkupIndex(String t) {
+        if (t == null || t.isEmpty()) return -1;
+        int best = -1;
+        for (String m : CALL_MARKERS) {
+            int i = t.indexOf(m);
+            if (i >= 0 && (best < 0 || i < best)) best = i;
+        }
+        return best;
+    }
+
     /** true when the text is (essentially) an inline tool call rather than an answer */
     static boolean looksLikeCallText(String t) {
         String s = t == null ? "" : t.trim();

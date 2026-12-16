@@ -5,7 +5,7 @@
 > [docs/gateway-hub-agent.md](gateway-hub-agent.md)，逐任务验收见 [docs/plan.md](plan.md)。
 
 TS500「Android OCR Pen」（Rockchip RK3326 / Android 8.1 userdebug）语音笔项目：
-长按说话 → ASR → AI / Codex → TTS 播报，配 Web 配置与监控页。
+长按说话 → ASR → AI（带 MCP 工具）→ TTS 播报，配 Web 配置与监控页。
 讲话键**松手不结束**：等 `asr_vad_ms`（默认 900 ms）静音由服务端/本地收尾，想立刻结束就再长按一次主键；
 主键按一下重播上次回答，**松手不会停**，播报中再按一次才打断。
 
@@ -13,15 +13,15 @@ TS500「Android OCR Pen」（Rockchip RK3326 / Android 8.1 userdebug）语音笔
 
 - [docs/plan.md](plan.md) — 实现方案 v3（含各任务状态与验收结果）
 - [docs/device-TS500.md](device-TS500.md) — 设备详尽文档（硬件 / 系统 / 分区 / 当前开发状态 / 调试速查）
-- [docs/gateway-hub-agent.md](gateway-hub-agent.md) — Codex 通路：云 hub + 反连 agent（Beszel 式）架构 / 协议 / 部署
+- [docs/gateway-hub-agent.md](gateway-hub-agent.md) — **已停用**：云 hub + 反连 agent 的 Codex 通路（2026-12-16 从笔端移除，服务端仍在 `gateway/`）
 - [tools/README.md](../tools/README.md) — 笔端 root 侧按键守护（keyd）与设备侧一键安装/自测方法
 
 ## 目录
 
-- `app/` — `com.veyra.pen`（3 页 UI + ASR/TTS/AI/Gateway 客户端 + WebServer `:8080`）
+- `app/` — `com.veyra.pen`（2 页 UI + ASR/TTS/AI/MCP 客户端 + WebServer `:8080`）
 - `web/index.html` — 配置 / 端点测试 / 监控页（构建时打进 APK 的 res/raw）
-- `gateway/` — Codex 通路：**`hub.py`（云 hub，笔连它）+ `agent.py`（codex 机器反连 hub）**，
-  旧单进程 `gw.py` 保留作回退；另有 fake ASR/TTS/AI 联调服务与 `hatest.py` 验收（75 项）
+- `gateway/` — **已停用**（笔不再连）：`hub.py` / `agent.py` / 旧单进程 `gw.py` / fake 联调服务 /
+  `hatest.py`。要复活那条通路时按 docs/gateway-hub-agent.md 接回来，否则整目录可删
 - `tools/` — keyd 守护、设备侧安装脚本（含 PassNAT frpc 隧道 + Web 桥）、构建链 API 检查
 - `build.sh` — 手动工具链出 `app/veyra.apk`（aapt2 → javac → d8 → zipalign → apksigner → api-check）
 - `.github/workflows/release.yml` — 打 tag 就在 CI 上跑同一个 `build.sh`，签好名的 apk 挂到 Release
@@ -37,6 +37,7 @@ TS500「Android OCR Pen」（Rockchip RK3326 / Android 8.1 userdebug）语音笔
 adb connect 203.0.113.10:12993            # 笔现在在外网（公网 adb）
 adb -s 203.0.113.10:12993 install -r app/veyra.apk
 ./tools/install-device.sh                    # 幂等设备侧配置（kl / keyd / appops / home）
+# ↓ 以下 hub / agent 命令属于**已停用**的 Codex 通路（2026-12-16 起笔不再连，留着备查，不用跑）
 gateway/deploy/install-hub.sh --port 8765    # 云 hub（systemd；打印 AGENT_TOKEN / PEN_TOKEN）
 # 每台 codex 机器（只出站）：**在要让 codex 改的仓库目录里**跑一行安装，运行文件从 hub 取并逐个校验 sha256；
 # 已装好的 codex 会被 --probe 探到并复用（不重复安装），agent 文件装到 codex 同目录，没有 --workdir 了
@@ -94,11 +95,7 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
 | 流式 | 关闭 | 网关不吐 SSE：请求带 `stream:false`，整段返回（笔端早已内建非流式解析） |
 | ASR 服务 / 模式 / 模型 | 同一个 `/v1` + **OpenAI 兼容 HTTP** + `whisper-1` | 整段转写（说完才出字，无实时字幕）；实测 3.3 s 往返 |
 | TTS 服务 / 模式 / 模型 / 音色 | 同一个 `/v1` + **OpenAI 兼容 HTTP** + `tts-1` + `alloy` | `response_format=pcm`（24k 裸 PCM）逐句流式播；实测首段 1.4–3 s |
-| Codex Hub | `https://hub.example.com` + `Hub 令牌`（已部署）+ 选 `pve-codex` | 笔只连云 hub（443/TLS，复用泛域名证书）；codex 机器**反连**它；手机热点 fake-ip 会劫持 DNS → 配 `DNS 覆盖=hub.example.com=203.0.113.20`，见 docs/gateway-hub-agent.md |
-| Hub 机器 | 网页卡里单选切要驱动的 codex 机器；待批准的就地点「批准」 | 一个 hub 挂多台 codex（`/api/hub/agents`、`/api/hub/select`、`/api/hub/pin`）；笔屏第 3 页 chips 同效 |
 | 对话记录 | `GET /api/history` + 笔屏第 ② 页下滑抽屉 | **只是与 AI 助手的对话**（语音 / 网页），100 轮 |
-| Codex 会话历史 | 笔屏第 ③ 页中部（**长按**=归档/删除）、网页「Codex 会话」卡（`POST /api/codex/sessions`、`/api/codex/archive`、`/api/codex/delete`） | **读自己：那台机器上 codex 已有的会话列表**（`~/.codex/sessions`），点开看完整对话；**长的会话按窗口读**：打开直接停在**最新一段**（笔上自动滚到底），往上滑加载更早的，网页点「加载更早的 N 条」；标头写「已显示 1545-1604 / 共 1604 条」；点顶部机器 chip 同时切机器与切历史；归档/删除**真的落在那台机器的文件上**（归档移到 `archived_sessions/`，删除不可恢复） |
-| Codex 页操作 | 顶栏 `刷新`（最左）/ `返回`（最右，详情→列表→AI 页逐级退）；底栏一行四键 `停止` / `新会话` / `播报` / `发送` | **第 ③ 页长按 203 原地聆听**（不跳页）：说的话进底部草稿框，**点「发送」才交给 codex**；没有批准/拒绝键 —— 车队默认 `sandbox=danger-full-access` + `approval=never`，真出现审批说明那台机器没开完全访问，笔自动拒绝并提示去改它的 `~/.codex/config.toml` |
 
 - 第 ② 页顶部状态灯（ASR / TTS / AI / GW）后面是**实时电量** `xx%`：灯色即状态 —— 充电中蓝、≥40% 绿、20–39% 黄、<20% 红；读的是 sticky `ACTION_BATTERY_CHANGED`，注册当场就有第一个值，之后随电量/充电状态变化更新。
 - 语音端点与 AI **共用同一个令牌**（`ai_key`），不用单独配。
@@ -114,11 +111,8 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
 - **笔屏**走 `app/src/com/veyra/pen/Md.java` 的 `toHtml()` + `Html.fromHtml`（标题/粗斜体/列表/链接，
   表格降级成 `a · b` 行）；TextView 光栅化不了 SVG，笔屏只显示占位说明，图在 Web 页看。
   答案区可滚动，「历史 / 清空」按钮也修回可见（之前被 `MATCH_PARENT` 顶出屏幕）。
-- **第 ③ 页的「播报」念什么由这一屏决定**（`MainActivity.pickSpeakText()`）：**打开着某条会话**（详情视图）
-  就只念**这条会话**窗口里最后一条非 user 回复，念不到会明说「这条会话里没有可播报的回复」，绝不悄悄念别的；
-  只有在实时输出 / 会话列表视图才回退到本进程刚收到的 codex 最终回答 → AI 回答。**播报期间顶部状态栏整条换成
-  声纹**（`MainActivity.cxWave` = `WaveView`，由真实播放幅度 `onTtsAmplitude` 驱动，状态文字让位、播完自动回来）——
-  不再打「正在播报这条会话的最后一条回复（再按一次 = 打断）：…」这种长句子；只有需要说明原因时才写文字回执
+- **播报期间第②页顶部那条声纹**由真实播放幅度驱动（`onTtsAmplitude` → `WaveView`），状态文字让位、播完回来；
+  只有需要说明原因时才写文字回执
   （「TTS 未配置…」「这条会话里没有可播报的回复…」「没有可播报的回答…」），正在播报时再按一次 = 打断（「已打断播报」）。
   「新会话 / 停止 / 切换机器」这类动作回执 8 s 内不会被 10 s 一轮的车队状态推送擦掉。
 - **播报文本先过 `Md.speakable()`**：`**`、`#`、表格线、代码块、SVG 不会被念出来，只念该念的话。
@@ -138,7 +132,6 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
 - 默认是**一问一答**（2026-12-03 起 `call_mode` 默认 off：非流式网关下这个节奏最自然）：
   **长按 203 开始说，之后可以松手一直讲**，讲到停顿（`asr_vad_ms` 900 ms）自动转文字送 AI；
   说完再按一次 203（长短按都行）立刻送。正在播报/正在生成时**短按 203 = 打断**（连生成一起掐）。
-  第③页长按 203 不跳页，话进底部草稿框，点「发送」才交给 codex。
 - **长按 202 = 播报上一条回答**（播报中再按/短按 203 打断）。
 - **通话模式**（勾上 `call_mode`）：长按 203 进入/退出，之后完全免按键，每句静音 `call_vad_ms` 600 ms 就送出；
   通话中短按 203 = 让它闭嘴。
@@ -168,7 +161,6 @@ git tag v1.0.0 && git push origin v1.0.0      # tag 必须等于 v + versionName
 - **不调用任何 MCP 工具**：整个 App 里唯一发起 MCP 工具调用的地方是
   `AiClient.finishRound` 里的 `mcp.call(...)`（模型在回合中自己请求工具时）。所以 MCP 那侧的长期记忆
   （Nocturne / mcphub）不会因为点这个按钮被清掉 —— 要改它只能让模型调它的记忆工具，或在 MCP 侧操作。
-- 也不碰机器上 codex 的会话文件（那些要走第③页的长按归档/删除，真落在那台机器上）。
 - 按下去会先弹确认，正文里写清「会清掉 / 不会动」两栏；接口回执也带「MCP 记忆未动」。
 
 ## 排错：AI 页一直「正在思考…」

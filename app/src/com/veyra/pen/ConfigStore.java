@@ -26,8 +26,7 @@ public class ConfigStore {
 
     /** Secrets must never leave the device without a validated user+password. */
     public static boolean isSecret(String key) {
-        return "ai_key".equals(key) || "web_pass".equals(key)
-                || "gateway_token".equals(key);
+        return "ai_key".equals(key) || "web_pass".equals(key);
     }
 
     private static volatile ConfigStore instance;
@@ -64,11 +63,6 @@ public class ConfigStore {
     public String aiBase()     { return sp.getString("ai_base", ""); }
     public String aiModel()    { return sp.getString("ai_model", ""); }
     public String aiKey()      { return sp.getString("ai_key", ""); }
-    public String gatewayBase(){ return sp.getString("gateway_base", ""); }
-    /** the hub's pairing token (hub.py: pen_token) -- "" = hub needs none */
-    public String gatewayToken(){ return sp.getString("gateway_token", ""); }
-    /** which agent of the hub's fleet this pen drives; "" = let the hub pick */
-    public String gatewayAgent(){ return sp.getString("gateway_agent", ""); }
     /** "host=ip" lines: pin an address when the network's DNS lies (fake-ip proxy) */
     public String dnsOverride(){ return sp.getString("dns_override", ""); }
     public String ttsVoice()   { return sp.getString("tts_voice", DEF_TTS_VOICE); }
@@ -154,9 +148,6 @@ public class ConfigStore {
             case "ai_base":
             case "ai_model":
             case "ai_key":
-            case "gateway_base":
-            case "gateway_token":
-            case "gateway_agent":
             case "tts_voice":
             case "asr_mode":
             case "tts_mode":
@@ -408,12 +399,6 @@ public class ConfigStore {
             o.put("ai_key", maskKey ? REDACTED : key);
             o.put("ai_key_set", !key.isEmpty());
             o.put("ai_key_masked", maskKey);
-            o.put("gateway_base", gatewayBase());
-            String gwt = gatewayToken();
-            o.put("gateway_token", !reveal && !gwt.isEmpty() ? REDACTED : gwt);
-            o.put("gateway_token_set", !gwt.isEmpty());
-            o.put("gateway_token_masked", !reveal && !gwt.isEmpty());
-            o.put("gateway_agent", gatewayAgent());
             o.put("dns_override", dnsOverride());
             o.put("tts_voice", ttsVoice());
             o.put("tts_speed", ttsSpeed());

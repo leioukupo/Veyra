@@ -30,11 +30,8 @@ public final class Metrics {
         // latency samples (ms), -1 = no sample yet
         public double asrFirstPartialMs = -1, ttsFirstChunkMs = -1, aiFirstTokenMs = -1;
         // service states: "idle" "up" "down"
-        public String asrState = "idle", ttsState = "idle", aiState = "idle", gwState = "idle";
+        public String asrState = "idle", ttsState = "idle", aiState = "idle";
         public String mcpState = "idle"; public int mcpTools;
-        public String gwAgent = ""; public int gwAgents, gwOnline;
-        public String gwReason = "";
-        public int cxSessions;
         public String aecMode = "off"; public boolean aecLocked;
         public double aecCancelDb; public int aecShiftMs = -1;
     }
@@ -51,13 +48,9 @@ public final class Metrics {
         return instance;
     }
 
-    // latency + service state (set by ASR/TTS/AI/gateway clients)
+    // latency + service state (set by the ASR/TTS/AI clients)
     private volatile double asrLatMs = -1, ttsLatMs = -1, aiLatMs = -1;
-    private volatile String asrState = "idle", ttsState = "idle", aiState = "idle", gwState = "idle";
-    private volatile String gwAgent = ""; private volatile int gwAgents, gwOnline;
-    private volatile String gwReason = "";
-    /** codex conversations the routed machine reported for its history view */
-    private volatile int cxSessions;
+    private volatile String asrState = "idle", ttsState = "idle", aiState = "idle";
 
     public void setAsrLatency(double ms) { asrLatMs = ms; }
     public void setTtsLatency(double ms) { ttsLatMs = ms; }
@@ -65,15 +58,6 @@ public final class Metrics {
     public void setAsrState(String s)    { asrState = s; }
     public void setTtsState(String s)    { ttsState = s; }
     public void setAiState(String s)     { aiState = s; }
-    public void setGwState(String s)     { gwState = s; }
-    /** the hub's fleet: which agent serves this pen, how many are online */
-    public void setGwFleet(String agent, int agents, int online) {
-        gwAgent = agent == null ? "" : agent;
-        gwAgents = agents; gwOnline = online;
-    }
-    /** last hub link failure ("ssl: ..."), so "down" on the page says why */
-    public void setGwReason(String s)    { gwReason = s == null ? "" : s; }
-    public void setCodexSessions(int n)  { cxSessions = n < 0 ? 0 : n; }
 
     // MCP + echo canceller (report-only)
     private volatile String mcpState = "idle";
@@ -98,8 +82,6 @@ public final class Metrics {
     public String asrState()   { return asrState; }
     public String ttsState()   { return ttsState; }
     public String aiState()    { return aiState; }
-    public String gwState()    { return gwState; }
-    public String gwReason()   { return gwReason; }
     public int mcpTools()      { return mcpTools; }
     public String aecMode()    { return aecMode; }
     public boolean aecLocked() { return aecLocked; }
@@ -118,9 +100,7 @@ public final class Metrics {
         s.asrFirstPartialMs = asrLatMs;
         s.ttsFirstChunkMs = ttsLatMs;
         s.aiFirstTokenMs = aiLatMs;
-        s.asrState = asrState; s.ttsState = ttsState; s.aiState = aiState; s.gwState = gwState;
-        s.gwAgent = gwAgent; s.gwAgents = gwAgents; s.gwOnline = gwOnline;
-        s.gwReason = gwReason; s.cxSessions = cxSessions;
+        s.asrState = asrState; s.ttsState = ttsState; s.aiState = aiState;
         s.mcpState = mcpState; s.mcpTools = mcpTools;
         s.aecMode = aecMode; s.aecLocked = aecLocked;
         s.aecCancelDb = aecCancelDb; s.aecShiftMs = aecShiftMs;
