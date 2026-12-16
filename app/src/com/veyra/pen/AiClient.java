@@ -507,7 +507,7 @@ public class AiClient {
      *  Feeding 119 tools costs 13.7k prompt tokens per round; the pen only ever needs a
      *  handful of groups per question (measured 2026-12-16: 30 tools = 6.8k). */
     private static final String[][] ROUTE_WORDS = {
-        { "memory",     "记忆,记得,记住,还记得,上次,之前,刚才,我叫,名字,喜欢,习惯,提醒,历史,聊过,说过,收藏,你是谁,认识我,还在吗,你在吗,在不在,聊到哪" },
+        { "memory",     "记忆,记得,记住,还记得,上次,之前,刚才,我叫,名字,喜欢,习惯,提醒,历史,聊过,说过,收藏,你是谁,我是谁,认识,还在吗,你在吗,在不在,聊到哪,介绍,自己,身份" },
         { "hefeng",     "天气,气象,气温,温度,湿度,下雨,下雪,预报,穿衣,穿什么,好冷,太冷,冷不冷,好热,太热,热不热,风力,空气质量,污染,pm2.5,uv,防晒,weather" },
         { "amap",       "天气,气象,温度,附近,周边,地址,在哪,位置,地图,导航,怎么走,路线,公交,地铁,开车,骑行,距离,多远,geo,amap" },
         { "tavily",     "搜索,搜一下,查,找一下,新闻,最新,是什么,为什么,谁,意思,资料,价格,排行,推荐,了解,what,who,how" },
