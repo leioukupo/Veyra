@@ -230,8 +230,15 @@ public class AiClient {
                 UiHub.fireAiStatus("准备 MCP 工具…");
                 Metrics.get().setAiActivity("准备 MCP 工具");
                 try {
-                    tools.addAll(mcp.catalog(6));
-                    Metrics.get().setMcp(tools.isEmpty() ? "down" : "up", tools.size());
+                    List<McpClient.Tool> cat = mcp.catalog(6);
+                    Metrics.get().setMcp(cat.isEmpty() ? "down" : "up", cat.size());
+                    if (cfg.aiRouteTools()) {
+                        List<McpClient.Tool> r = routeTools(cat, userText);
+                        if (r.size() != cat.size())
+                            Log.i("AiClient", "tool route: " + cat.size() + " -> " + r.size()
+                                    + " tools for \"" + abbrev(userText) + "\"");
+                        tools.addAll(r);
+                    } else tools.addAll(cat);
                     Log.i("AiClient", "mcp tools=" + tools.size());
                 } catch (Exception e) {
                     Metrics.get().setMcp("down", 0);
@@ -290,6 +297,10 @@ public class AiClient {
                     + " stream=" + cfg.aiStream());
             final Call c = http.newCall(rb.build());
             active = c;
+            // what took long: this request, or the whole round (several rounds + tool calls)?
+            // Logging only the round figure read as "the model needs 93 s" when one request
+            // was 6 s and the round had run three of them plus four tools.
+            final long reqT0 = System.currentTimeMillis();
             c.enqueue(new okhttp3.Callback() {
                 @Override
                 public void onFailure(Call call, java.io.IOException e) {
@@ -301,8 +312,9 @@ public class AiClient {
 
                 @Override
                 public void onResponse(Call call, Response resp) {
-                    Log.i("AiClient", "response headers " + resp.code() + " after "
-                            + (System.currentTimeMillis() - t0) + " ms");
+                    Log.i("AiClient", "response headers " + resp.code() + " in "
+                            + (System.currentTimeMillis() - reqT0) + " ms (round " + depth
+                            + ", 回合累计 " + (System.currentTimeMillis() - t0) + " ms)");
                     try (Response r = resp) {
                         if (!r.isSuccessful()) {
                             String err = r.body() != null ? r.body().string() : "";
@@ -361,7 +373,8 @@ public class AiClient {
                 + " text=" + acc.full.length() + " reasoning=" + acc.reasoning
                 + " tools=" + (tools == null ? 0 : tools.size())
                 + " calls=" + acc.toolCalls.size() + " hidden=" + acc.raw.length()
-                + " effort=" + cfg.aiReasoning());
+                + " effort=" + cfg.aiReasoning()
+                + " round_ms=" + (System.currentTimeMillis() - t0));
         // Hybrid-thinking endpoints sometimes leave the tool call in the TEXT channel
         // ("<tool_call><parameter name=..>..</parameter>") and never report a
         // structured delta: without this the model just talks itself into believing it
@@ -406,9 +419,12 @@ public class AiClient {
                         result = "tool error: " + e.getMessage();
                     }
                     Log.i("AiClient", "tool " + tc.name + " -> " + abbrev(result));
+                    if (result != null && result.length() > MAX_TOOL_RESULT)
+                        Log.i("AiClient", "tool " + tc.name + " result cut from " + result.length()
+                                + " to " + MAX_TOOL_RESULT + " chars");
                 }
                 Metrics.get().setAiActivity(null);
-                Msg tm = new Msg("tool", result);
+                Msg tm = new Msg("tool", capResult(result));
                 tm.toolCallId = tc.id;
                 tm.callId = tc.id;
                 tm.toolName = tc.name;
@@ -462,6 +478,69 @@ public class AiClient {
                     .put("arguments", tc.arguments == null ? "{}" : tc.arguments));
         } catch (Exception ignored) {}
         return o;
+    }
+
+    /**
+     * One MCP result, as it goes back into the conversation. Uncapped, a memory/aggregator
+     * reply of a few thousand characters is re-prefilled by *every* later round of the turn,
+     * so a three round turn pays for it three times.
+     */
+    private static final int MAX_TOOL_RESULT = 1500;
+
+    private static String capResult(String s) {
+        if (s == null) return "";
+        if (s.length() <= MAX_TOOL_RESULT) return s;
+        return s.substring(0, MAX_TOOL_RESULT) + " …[工具返回已截断，原长 " + s.length() + " 字]";
+    }
+
+    // ---------- intent routing ----------
+
+    /** groups offered whatever was asked (none: an offered tool is a tool the model
+     *  will call, and one needless memory read costs a whole extra round ≈ 5 s) */
+    private static final String[] ROUTE_ALWAYS = { };
+    /** tool-name group -> words in the question that make that group relevant.
+     *  The group is the part before the first '-', e.g. "hefeng-get_weather_now" -> "hefeng".
+     *  Feeding 119 tools costs 13.7k prompt tokens per round; the pen only ever needs a
+     *  handful of groups per question (measured 2026-12-16: 30 tools = 6.8k). */
+    private static final String[][] ROUTE_WORDS = {
+        { "memory",     "记忆,记得,记住,上次,之前,刚才,我叫,名字,喜欢,习惯,提醒,历史,聊过,说过,收藏" },
+        { "hefeng",     "天气,气象,气温,温度,湿度,下雨,下雪,预报,穿,冷,热,风力,空气,污染,pm2.5,uv,防晒,weather" },
+        { "amap",       "天气,气象,温度,附近,周边,地址,在哪,位置,地图,导航,怎么走,路线,公交,地铁,开车,骑行,距离,多远,geo,amap" },
+        { "tavily",     "搜索,搜一下,查,找一下,新闻,最新,是什么,为什么,谁,意思,资料,价格,排行,推荐,了解,what,who,how" },
+        { "miot",       "灯,空调,插座,开关,窗帘,扫地机,净化器,加湿器,电视,热水器,米家,设备,家里,冰箱,风扇,水温" },
+        { "onessh",     "服务器,ssh,远程,主机,进程,端口,磁盘,内存,日志,部署,重启,服务,systemd,容器,docker" },
+        { "mac",        "电脑,mac,笔记本,下载,截屏,屏幕,游戏,少年三国志,怪物,关卡,阵容,战力,体力" },
+        { "solidcraft", "建模,零件,工程图,stl,三维,实体,尺寸,导出,装配" },
+        { "playwright", "网页,浏览器,网站,表单,登录,填表,打开页面,抓取" },
+    };
+
+    private static String toolGroup(String name) {
+        if (name == null) return "";
+        int i = name.indexOf('-');
+        return i > 0 ? name.substring(0, i) : name;
+    }
+
+    /** the tools this question could plausibly need; the full catalog when nothing matches */
+    static List<McpClient.Tool> routeTools(List<McpClient.Tool> all, String q) {
+        if (all == null || all.isEmpty()) return all;
+        String s = (q == null ? "" : q).toLowerCase();
+        java.util.Set<String> want = new java.util.LinkedHashSet<>();
+        for (String g : ROUTE_ALWAYS) want.add(g);
+        for (String[] rw : ROUTE_WORDS) {
+            for (String w : rw[1].split(",")) {
+                if (!w.isEmpty() && s.contains(w)) { want.add(rw[0]); break; }
+            }
+        }
+        List<McpClient.Tool> out = new ArrayList<>();
+        for (McpClient.Tool t : all)
+            if (want.contains(toolGroup(t.name))) out.add(t);
+        if (!out.isEmpty()) return out;
+        // nothing matched: fall back to the search group only (a general lookup can still
+        // be answered) rather than re-offering the whole catalog
+        List<McpClient.Tool> search = new ArrayList<>();
+        for (McpClient.Tool t : all)
+            if ("tavily".equals(toolGroup(t.name))) search.add(t);
+        return search.isEmpty() ? all : search;
     }
 
     private static String cap(String s, int max) {
@@ -606,10 +685,12 @@ public class AiClient {
         }
         if (hasTools) {
             if (sb.length() > 0) sb.append('\n');
-            sb.append("你有一批可调用的工具（function calling）。需要实时信息（天气、空气、地图、路线、网页、记忆等）"
-                    + "时必须通过 function calling 真正调用工具，参数按 schema 用 JSON；"
+            sb.append("你有一批可调用的工具（function calling）。需要实时信息（天气、空气、地图、路线、设备、"
+                    + "服务器、网页、过往记忆等）时必须通过 function calling 真正调用工具，参数按 schema 用 JSON；"
                     + "禁止把调用写成正文文本（如 <tool_call>、<parameter …>、{\"tool\":…}），"
-                    + "也禁止声称自己没有工具。工具报错时如实说明，不要编造数据。回答简短、口语化。");
+                    + "也禁止声称自己没有工具。工具报错时如实说明，不要编造数据。"
+                    + "**不需要外部信息时就不要调用工具**：闲聊、算术、常识、翻译直接回答，"
+                    + "也不要为了「先看看记忆」而调用工具——每次调用都会多花一整轮。回答简短、口语化。");
         }
         return sb.toString();
     }

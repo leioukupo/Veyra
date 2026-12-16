@@ -267,6 +267,9 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
 <div class="card">
   <div class="row">
     <label style="width:auto"><input type="checkbox" id="mcp_enabled"> 启用 MCP</label>
+    <label style="width:auto"><input type="checkbox" id="ai_route_tools"> 按问题挑工具组</label>
+    <span class="tips">只把这问用得上的工具组喂给模型（实测 119 个=13.7k tokens/轮，30 个=6.8k），
+      也少让它挑错工具；关掉=每轮都发全目录</span>
     <label style="width:110px">最多调用次数</label>
     <input type="number" id="mcp_max_calls" min="0" max="20" style="max-width:70px">
     <button class="btn test" onclick="test('mcp')">测试</button>
@@ -328,7 +331,7 @@ const $=id=>document.getElementById(id);
 const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',dns_override:'',tts_voice:'',tts_speed:'',auto_tts:'',web_port:'',web_pass:'',
   ai_api:'',ai_stream:'',ai_reasoning:'',ai_system:'',aec_mode:'',asr_source:'',asr_agc:'',asr_preroll_ms:'',asr_vad_ms:'',
   asr_mode:'',tts_mode:'',asr_model:'',tts_model:'',
-  call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:'',
+  call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:'',ai_route_tools:'',
   mic_warm:'',mic_path:'',asr_capture:''};
 let MCPS=[];
 // what the server sends instead of a secret when the request had no user+password
@@ -349,6 +352,7 @@ async function load(){
     else if(k==='tts_speed')$('tts_speed').value=v;
     else if(k==='web_port'||k==='asr_preroll_ms'||k==='asr_vad_ms'||k==='mcp_max_calls')$(k).value=v;
     else if(k==='mcp_enabled')$('mcp_enabled').checked=!!v;
+    else if(k==='ai_route_tools')$('ai_route_tools').checked=!!v;
     else if(k==='ai_stream')$(k).value=v?'1':'0';
     else if(k==='mic_warm'||k==='mic_path')$(k).value=v?'1':'0';
     else if(k==='asr_capture')$(k).value=v||'android';
@@ -656,7 +660,8 @@ async function save(quiet){
     asr_agc:$('asr_agc').value, asr_capture:$('asr_capture').value,
     mic_warm:$('mic_warm').value, mic_path:$('mic_path').value,
     asr_preroll_ms:$('asr_preroll_ms').value, mcp_enabled:$('mcp_enabled').checked?'1':'0',
-    mcp_max_calls:$('mcp_max_calls').value, asr_vad_ms:$('asr_vad_ms').value,
+    mcp_max_calls:$('mcp_max_calls').value, ai_route_tools:$('ai_route_tools').checked?'1':'0',
+    asr_vad_ms:$('asr_vad_ms').value,
     call_mode:$('call_mode').checked?'1':'0',
     call_vad_ms:$('call_vad_ms').value, call_barge_ms:$('call_barge_ms').value,
     mcp_servers:JSON.stringify(MCPS)

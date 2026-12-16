@@ -84,7 +84,13 @@ public class ConfigStore {
     public String aiSystem()   { return sp.getString("ai_system", ""); }
     public boolean mcpEnabled(){ return sp.getBoolean("mcp_enabled", false); }
     public String mcpServers() { return sp.getString("mcp_servers", ""); }
-    public int    mcpMaxCalls(){ return sp.getInt("mcp_max_calls", 4); }
+    public int    mcpMaxCalls(){ return sp.getInt("mcp_max_calls", 2); }
+    /**
+     * Intent routing for the MCP catalog: only the tool groups the question could need are
+     * advertised. 119 tools = 13.7k prompt tokens *per round* and the model more often picks
+     * a wrong one; 30 = 6.8k. Off = always send the whole catalog.
+     */
+    public boolean aiRouteTools(){ return sp.getBoolean("ai_route_tools", true); }
     public String aecMode()    { return sp.getString("aec_mode", "sw"); }
     public String asrSource()  { return sp.getString("asr_source", "mic"); }
     /** Software capture gain: "auto" (AGC, default) or "off". */
@@ -184,6 +190,7 @@ public class ConfigStore {
                 sp.edit().putString(key, value == null ? "" : value.trim()).apply();
                 break;
             case "mcp_enabled":
+            case "ai_route_tools":
                 sp.edit().putBoolean(key, "1".equals(value) || "true".equalsIgnoreCase(value)).apply();
                 break;
             case "auto_tts":
@@ -415,6 +422,7 @@ public class ConfigStore {
             JSONArray mcp = new JSONArray(mcpServers().isEmpty() ? "[]" : mcpServers());
             o.put("mcp_servers", reveal ? mcp : maskMcpServers(mcp));
             o.put("mcp_max_calls", mcpMaxCalls());
+            o.put("ai_route_tools", aiRouteTools());
             o.put("aec_mode", aecMode());
             o.put("asr_source", asrSource());
             o.put("asr_agc", asrAgc());
