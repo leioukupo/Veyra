@@ -211,6 +211,12 @@ AiClient: round depth=0 finish=stop text=26 reasoning=0 tools=119 calls=0 effort
   就抛错，`load()` 根本没跑，于是 ASR/TTS/AI/MCP 全空，看着像被清空了。`./build.sh` 现在会跑
   `tools/js-check.py`（有 node 就 `node --check`），装机后远程自检：
   `BASE=http://127.0.0.1:18080 node tools/web-smoke.mjs --live`（无头跑页面脚本 + 真实 `/api/config`，
-  打印 23 个字段的回填值和 MCP 行数）。
+  打印 34 个字段的回填值和 MCP 行数）。
+- **改页面布局必跑 `tools/page-check.js`**（2026-12-16）：web-smoke 用的是假 DOM，元素取不到会自动造一个，
+  所以「某个 `<input>` 的 id 被 sed 掉了」这种它看不出来 —— 而真浏览器里 `load()` 会在那里抛异常，
+  后面的字段（MCP 列表、指标格子）全都填不上，看着又像配置被清空。`page-check.js` 用 jsdom 跑**真实 HTML**，
+  断言 34 个字段都绑定、标签页能切、指标格子有东西、`save()` 一个字段都不丢；`./build.sh` 里装了 jsdom 就跑
+  （CI 会装，装不上自动跳过）。同一天还顺手修了 `!!v`：`/api/config` 的开关回的是 JSON 布尔，
+  但 POST 回来的是 `"0"`/`"1"` 字符串，`"0"` 是 truthy ⇒ 关着的开关会显示成打开，现在统一走 `on()`。
   根因与踩坑记录见 [docs/device-TS500.md](device-TS500.md) 的“当前开发态”一节。
 

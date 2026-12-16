@@ -5,85 +5,188 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Veyra · TS500 设置</title>
 <style>
-:root{--bg:#101418;--card:#1a2129;--tx:#e8ecef;--dim:#8a94a0;--ac:#4cc2ff;--ok:#43d17a;--bad:#ff6b6b;--warn:#f5b453}
+:root{--bg:#0d1115;--card:#161d25;--card2:#0f151c;--line:#242f3c;--tx:#e8ecef;--dim:#8d99a6;
+--ac:#4cc2ff;--ok:#43d17a;--bad:#ff6b6b;--warn:#f5b453;--max:1160px}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;padding:16px}
-h1{font-size:18px;margin:8px 0 16px}
-h1 small{color:var(--dim);font-weight:400;margin-left:8px}
-h2{font-size:14px;color:var(--dim);margin:18px 0 8px;text-transform:uppercase;letter-spacing:1px}
-.hist a.dim{color:#8b98a5;text-decoration:none;font-size:12px}
-.hist a.bad{color:#e0645c;text-decoration:none;font-size:12px}
-.hist{max-height:420px;overflow:auto;font-size:13px;line-height:1.5}
-.hist .e{padding:6px 8px;border-bottom:1px solid #161d26}
-.hist .who{color:#8b98a5;font-size:11px;margin-right:6px}
-.hist pre{margin:2px 0 0;white-space:pre-wrap;font:12px ui-monospace,monospace;color:#c9d5e1}
-.card{background:var(--card);border-radius:10px;padding:14px;margin-bottom:12px}
-.row{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}
-label{width:110px;flex:none;color:var(--dim)}
-input[type=text],input[type=password],input[type=number],select{flex:1;min-width:140px;background:#0d1116;border:1px solid #2a3440;border-radius:6px;color:var(--tx);padding:7px 10px;font-size:14px}
-input:focus,select:focus{outline:none;border-color:var(--ac)}
-.btn{background:#2a3440;border:0;border-radius:6px;color:var(--tx);padding:8px 14px;font-size:13px;cursor:pointer;flex:none}
-.btn:hover{background:#37455a}
-.btn.ac{background:var(--ac);color:#04121c;font-weight:600}
-.test{font-size:12px;padding:5px 10px}
-.res{font-size:12px;min-width:150px}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.55 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif}
+button{font-family:inherit}
+/* ---------- 顶部常驻条：状态灯 + 关键指标 + 保存 ---------- */
+#bar{position:sticky;top:0;z-index:30;background:rgba(13,17,21,.95);border-bottom:1px solid var(--line);backdrop-filter:blur(6px)}
+.bar-in{max-width:var(--max);margin:0 auto;padding:8px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;font-size:15px;white-space:nowrap}
+.brand small{color:var(--dim);font-weight:400;font-size:12px;margin-left:6px}
+.pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--line);
+border-radius:999px;padding:3px 10px;font-size:12px;color:var(--dim);white-space:nowrap}
+.pill b{color:var(--tx);font-weight:600;font-variant-numeric:tabular-nums}
+#k_act{max-width:300px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:middle}
+.bar-end{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#dirty{color:var(--warn);font-size:12px;white-space:nowrap}
+/* ---------- 标签导航 ---------- */
+#tabs{max-width:var(--max);margin:0 auto;padding:0 10px;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+#tabs::-webkit-scrollbar{display:none}
+#tabs button{flex:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);
+padding:9px 13px;font-size:13px;cursor:pointer;border-radius:7px 7px 0 0}
+#tabs button:hover{color:var(--tx);background:#141c25}
+#tabs button.on{color:var(--tx);border-bottom-color:var(--ac);background:#141c25;font-weight:600}
+main{max-width:var(--max);margin:0 auto;padding:16px 16px 72px}
+.panel{display:none}
+.panel.on{display:block}
+/* ---------- 卡片与标题 ---------- */
+h2{font-size:16px;margin:2px 0 10px;display:flex;gap:9px;align-items:baseline;flex-wrap:wrap}
+h2 .h2s{color:var(--dim);font-size:12.5px;font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card + .card{margin-top:0}
+.sub{margin:18px 0 8px;font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#74829;
+color:#74829a;border-top:1px solid var(--line);padding-top:12px}
+.sub:first-child{margin-top:2px;border-top:0;padding-top:0}
+/* ---------- 表单行 ---------- */
+.row{display:flex;gap:10px;align-items:center;margin:9px 0;flex-wrap:wrap}
+.row>label{width:132px;flex:none;color:var(--dim);font-size:13px}
+.row>label.chk{width:auto;color:var(--tx);display:inline-flex;align-items:center;gap:6px;font-size:13px}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ac);vertical-align:middle}
+.row>label.w{width:auto;min-width:96px}
+input[type=text],input[type=password],input[type=number],select{flex:1 1 200px;min-width:0;max-width:560px;
+background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px 10px;font-size:14px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,194,255,.16)}
+input[type=number]{flex:0 1 96px;max-width:96px}
+.btn{background:#26313d;border:1px solid #33414f;border-radius:8px;color:var(--tx);padding:8px 14px;
+font-size:13px;cursor:pointer;flex:none;min-height:34px}
+.btn:hover{background:#31404f}
+.btn.ac{background:var(--ac);border-color:transparent;color:#04121c;font-weight:600}
+.btn.ac:hover{background:#68cfff}
+.btn.test{padding:6px 11px;font-size:12px;min-height:30px}
+.res{font-size:12px;color:var(--dim);min-width:0;overflow-wrap:anywhere}
 .res.ok{color:var(--ok)} .res.bad{color:var(--bad)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.cell{background:#0d1116;border-radius:8px;padding:10px;min-width:0;overflow:hidden}
-.cell.wide{grid-column:1/-1}
-.cell .k{color:var(--dim);font-size:12px;margin-bottom:4px}
-.cell .v{font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
-.cell .v.sm{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;font-weight:500;color:#a8bccf}
-.bar{height:6px;background:#0d1116;border-radius:3px;overflow:hidden;margin-top:6px}
-.bar i{display:block;height:100%;background:var(--ac);border-radius:3px;transition:width .5s}
-.bar i.hot{background:var(--bad)}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:baseline}
-.dot.warn{background:var(--warn)}
-.dot.up{background:var(--ok)} .dot.down{background:var(--bad)} .dot.idle{background:#4a5560}
-#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#2a3440;padding:8px 18px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none}
-#toast.show{opacity:1}
-textarea{width:100%;min-height:210px;background:#0d1116;border:1px solid #2a3440;border-radius:6px;color:var(--tx);padding:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;resize:vertical}
-textarea:focus{outline:none;border-color:var(--ac)}
+/* ---------- 说明文字：短的留 inline，长的收进 details ---------- */
+.tips{color:var(--dim);font-size:12.5px;line-height:1.65;max-width:86ch;margin:7px 0 0}
+.row .tips{margin:0}
+.tips code,details.note code{background:var(--card2);padding:1px 5px;border-radius:4px;font:12px ui-monospace,Menlo,Consolas,monospace;color:#b8c6d4}
+details.note{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+details.note>summary{cursor:pointer;color:var(--dim);font-size:12.5px;list-style:none;user-select:none}
+details.note>summary::-webkit-details-marker{display:none}
+details.note>summary::before{content:"▸ ";color:var(--ac)}
+details.note[open]>summary::before{content:"▾ "}
+details.note>summary:hover{color:var(--tx)}
+details.note .tips{margin-top:6px}
+/* ---------- 对话 ---------- */
+#chatlog{min-height:170px;max-height:46vh;overflow:auto;background:var(--card2);border:1px solid var(--line);
+border-radius:10px;padding:10px 12px;margin-bottom:10px}
+#chatlog:empty::after{content:"（还没有消息：打字或长按 203 说话）";color:var(--dim);font-size:12.5px}
+#chat_q{max-width:none;flex:1 1 240px}
 .chatb{max-width:86%;margin:6px 0;padding:8px 12px;border-radius:10px;font-size:13px;word-break:break-word}
 .chatb.me{background:#243347;margin-left:auto;border-bottom-right-radius:3px}
-.chatb.ai{background:#0d1116;border:1px solid #223040;border-bottom-left-radius:3px}
-.hide{display:none}
+.chatb.ai{background:#111821;border:1px solid #223040;border-bottom-left-radius:3px}
+/* ---------- 指标格子 ---------- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px}
+.cell{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0;overflow:hidden}
+.cell .k{color:var(--dim);font-size:11.5px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell .v{font-size:15.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;font-variant-numeric:tabular-nums}
+.cell .v.sm{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;font-weight:500;color:#a8bccf;word-break:normal;overflow-wrap:anywhere}
+.cell.wide{grid-column:1/-1}
+.bar{height:5px;background:#1b242e;border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ac);border-radius:3px;transition:width .5s}
+.bar i.hot{background:var(--bad)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none;background:#4a5560}
+.dot.warn{background:var(--warn)}
+.dot.up{background:var(--ok)} .dot.down{background:var(--bad)} .dot.idle{background:#4a5560}
 .kv{font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dim)}
+.hide{display:none}
+.tstmp{font-size:11px;white-space:nowrap;color:#6f7c8a}
+/* ---------- 记录 / 工具目录 / frp ---------- */
+.hist{max-height:520px;overflow:auto;font-size:13px;line-height:1.5}
+.hist .e{padding:7px 8px;border-bottom:1px solid #1b242e}
+.hist .who{color:#8b98a5;font-size:11px;margin-right:6px}
+.hist pre{margin:2px 0 0;white-space:pre-wrap;font:12px ui-monospace,monospace;color:#c9d5e1}
+.hist .md{margin-top:2px}
+textarea{width:100%;min-height:210px;background:var(--card2);border:1px solid var(--line);border-radius:8px;
+color:var(--tx);padding:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;resize:vertical}
 table.tools{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
-table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-align:left;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.tools td{border:0;border-bottom:1px solid #1c2530;padding:4px 8px;text-align:left;vertical-align:top;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tcell{color:var(--dim)}
-.twrap{max-height:440px;overflow:auto;border:1px solid #223040;border-radius:8px;padding:6px 10px;background:#0d1116}
+.twrap{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:6px 10px;background:var(--card2)}
 .tgrp{margin:10px 0 4px}
-.tgrp .h{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600;padding:3px 0;position:sticky;top:0;background:#0d1116;z-index:1}
+.tgrp .h{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600;padding:3px 0;position:sticky;top:0;background:var(--card2);z-index:1}
 .tgrp .h:hover{color:var(--ac)}
 .tgrp .h .cnt{color:var(--dim);font-weight:400;font-size:12px}
 .tgrp .caret{width:12px;color:var(--dim);flex:none}
-.tips{color:var(--dim);font-size:12px;margin-top:4px}
-.tips code{background:#0d1116;padding:1px 5px;border-radius:4px}
-.md{font-size:13px;line-height:1.65;word-break:break-word}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#26313d;border:1px solid var(--line);
+padding:8px 18px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:60}
+#toast.show{opacity:1}
+/* ---------- AI 回答的 markdown ---------- */
+.md{font-size:13px;line-height:1.7;word-break:break-word}
 .md h3,.md h4,.md h5,.md h6{margin:.7em 0 .3em;font-size:14px;color:var(--tx);text-transform:none;letter-spacing:0}
 .md p{margin:.35em 0}
 .md ul,.md ol{margin:.35em 0;padding-left:22px}
 .md li{margin:.15em 0}
-.md code{background:#0d1116;padding:1px 5px;border-radius:4px;font:12px ui-monospace,Menlo,Consolas,monospace}
-.md pre{background:#0d1116;border-radius:8px;padding:10px;overflow:auto;margin:.5em 0}
+.md code{background:var(--card2);padding:1px 5px;border-radius:4px;font:12px ui-monospace,Menlo,Consolas,monospace}
+.md pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;margin:.5em 0}
 .md pre code{background:none;padding:0}
 .md table{border-collapse:collapse;margin:.5em 0;font-size:12px}
-.md th,.md td{border:1px solid #2a3440;padding:4px 9px;text-align:left}
-.md th{background:#0d1116;color:var(--dim)}
+.md th,.md td{border:1px solid var(--line);padding:4px 9px;text-align:left}
+.md th{background:var(--card2);color:var(--dim)}
 .md blockquote{border-left:3px solid var(--ac);margin:.5em 0;padding:.1em 0 .1em 10px;color:var(--dim)}
-.md hr{border:0;border-top:1px solid #2a3440;margin:.7em 0}
+.md hr{border:0;border-top:1px solid var(--line);margin:.7em 0}
 .md img{max-width:100%}
-.svgbox{margin:.5em 0;padding:8px;background:#0d1116;border-radius:8px;overflow:auto;text-align:center}
+.svgbox{margin:.5em 0;padding:8px;background:var(--card2);border-radius:8px;overflow:auto;text-align:center}
 .svgbox svg{max-width:100%;height:auto}
+/* ---------- 窄屏 ---------- */
+@media (max-width:760px){
+ /* the sticky header must stay one row tall on a phone: dots + activity + save */
+ .bar-in{padding:6px 10px;gap:6px}
+ #k_sys,.tstmp{display:none}
+ .brand small{display:none}
+ .pill{padding:2px 8px;font-size:11.5px}
+ #k_act{max-width:40vw}
+ .bar-end{gap:6px}
+ .bar-end .btn{padding:7px 11px}
+ main{padding:12px 12px 64px}
+ .card{padding:13px;border-radius:10px}
+ .row>label{width:100%;font-size:12.5px;margin-bottom:-2px}
+ .row>label.chk{width:auto}
+ input[type=text],input[type=password],input[type=number],select{max-width:none;flex:1 1 100%;padding:9px 10px;font-size:15px}
+ input[type=number]{max-width:130px;flex:0 1 130px}
+ .row{gap:8px;margin:11px 0}
+ .grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px}
+ .cell .v{font-size:14px}
+ #tabs{padding:0 6px}
+ #tabs button{padding:9px 10px;font-size:12.5px}
+}
+@media (min-width:1240px){
+ .two{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+ .two>.card{margin-bottom:0}
+}
 </style>
 </head>
 <body>
-<h1>Veyra · TS500 设置 <small id="devinfo"></small></h1>
-
-<h2>笔上对话（文字 → AI，网页与笔屏同步）</h2>
+<div id="bar">
+<div class="bar-in">
+  <div class="brand">Veyra <small>TS500 设置 <span id="devinfo"></span></small></div>
+  <div class="pills">
+    <span class="pill"><span class="dot idle" id="d_asr"></span>ASR</span>
+    <span class="pill"><span class="dot idle" id="d_tts"></span>TTS</span>
+    <span class="pill"><span class="dot idle" id="d_ai"></span>AI</span>
+    <span class="pill"><span class="dot idle" id="d_mcp"></span>MCP <b id="p_mcp"></b></span>
+    <span class="pill"><span class="dot idle" id="d_aec"></span>AEC</span>
+    <span class="pill hide" id="pill_call"><span class="dot idle" id="d_call"></span>通话</span>
+  </div>
+  <div class="pills" id="k_sys"><span class="pill" title="电量 · 最高温度 · CPU 占用 · 可用内存"><b id="k_batt">—</b> · <b id="k_temp">—</b> · CPU <b id="k_cpu">—</b> · <b id="k_mem">—</b></span></div>
+  <div class="bar-end">
+    <span class="pill" id="k_act" title="AI 当前在做什么">空闲</span>
+    <span id="dirty" class="hide">● 有未保存改动</span>
+    <span class="tips tstmp" id="svc_time"></span>
+    <button class="btn ac" onclick="save()">保存配置</button>
+  </div>
+</div>
+<nav id="tabs"></nav>
+</div>
+<main>
+<section class="panel" data-tab="chat">
+<h2>笔上对话 <span class="h2s">网页与笔屏同步 · 不需要 ASR/TTS</span></h2>
 <div class="card">
-  <div id="chatlog" style="max-height:320px;overflow:auto"></div>
+  <div id="chatlog"></div>
   <div class="row">
     <input type="text" id="chat_q" placeholder="输入内容，回车发送（走真实对话历史与 MCP；先在下方配好 AI 服务）"
       onkeydown="if(event.key==='Enter')sendChat()">
@@ -93,7 +196,9 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
   <div class="tips">没有 ASR/TTS 也能用：这里打字 → 笔的 AI 页同步显示问答 → 回答写入对话记忆；配置了 TTS 才会朗读。</div>
 </div>
 
-<h2>AI 对话服务（OpenAI 兼容 · New API / DeepSeek）</h2>
+</section>
+<section class="panel" data-tab="ai">
+<h2>AI 对话服务 <span class="h2s">OpenAI 兼容网关（New API / DeepSeek）</span></h2>
 <div class="card">
   <div class="row"><label>AI 服务</label>
     <input type="text" id="ai_base" placeholder="https://你的网关/v1（OpenAI 兼容，填到版本路径，如 New API）">
@@ -108,11 +213,12 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <span class="res" id="r_models"></span></div>
   <div class="row"><label>模型</label>
     <input type="text" id="ai_model" placeholder="如 deepseek-chat / deepseek-reasoner / 网关里的模型名">
-    <select id="model_pick" style="max-width:230px" onchange="if(this.value)$('ai_model').value=this.value"></select></div>
+    <select id="model_pick" class="hide" style="max-width:230px" onchange="if(this.value)$('ai_model').value=this.value"></select></div>
   <div class="row"><label>AI Key</label>
     <input type="password" id="ai_key" placeholder="网关令牌（New API 的访问令牌 / sk-...），可留空">
     <span class="tips" id="key_note"></span></div>
-  <div class="row"><label>流式</label>
+  <div class="sub">回答行为</div>
+<div class="row"><label>流式</label>
     <select id="ai_stream" style="max-width:280px">
       <option value="0">关闭 · 一次性返回（DeepSeek / 多数 New API）</option>
       <option value="1">开启 · SSE 逐字返回（端点确实支持时）</option>
@@ -132,26 +238,32 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
       “无思考”把首字延迟从 ~9 s 压到 1 s 以内，也不会再出现“只有思考、没有正文”</span></div>
   <div class="row"><label>系统提示</label>
     <input type="text" id="ai_system" placeholder="可选：人设 / 回答风格（留空也行，笔端会自动补一条“有工具就必须真的调用工具”）"></div>
-  <div class="row"><label>AI 试问</label>
+  <div class="sub">试问与诊断</div>
+<div class="row"><label>AI 试问</label>
     <input type="text" id="ask_q" placeholder="例如：查一下南京今天的天气（走真实 MCP，不带语音历史、不写入历史、不播报）"
       onkeydown="if(event.key==='Enter')askTest()">
     <button class="btn ac" onclick="askTest()">试问</button>
-    <button class="btn test" onclick="clearHist()">清空对话记录（AI 上下文 + 笔上记录）</button>
+    <button class="btn test" onclick="showTab('hist')">对话记录 →</button>
     <span class="res" id="r_ask"></span></div>
   <div id="ask_out" style="margin:4px 0"></div>
-  <div class="row"><label>DNS 覆盖</label>
+  <div class="sub">网络</div>
+<div class="row"><label>DNS 覆盖</label>
     <input type="text" id="dns_override" placeholder="host=IP，多个用 ; 分隔（默认不覆盖）">
     <span class="tips">热点/代理把域名解析成 fake-ip（198.18.x.x）导致连不上时，把域名钉到真实 IP；SNI 与证书校验不变</span></div>
   <div class="row">
     <button class="btn ac" onclick="save()">保存配置</button>
     <span class="res" id="r_save"></span>
+    <span class="tips">改完任何一栏都要保存；顶部条右侧那颗是同一个按钮，Ctrl+S 也行</span>
   </div>
   <div class="tips">AI 地址自动追加 <code>/chat/completions</code>（responses 协议追加 <code>/responses</code>）。所有端点都不预置，按需填写。</div>
 </div>
 
-<h2>语音服务（没有 GPU → 用 OpenAI 兼容模式，地址同 AI 填网关 /v1；完全不用就留空）</h2>
+</section>
+<section class="panel" data-tab="voice">
+<h2>语音服务 <span class="h2s">ASR / TTS · 不用就留空</span></h2>
 <div class="card">
-  <div class="row"><label>ASR 服务</label>
+  <div class="sub">语音识别 ASR</div>
+<div class="row"><label>ASR 服务</label>
     <input type="text" id="asr_base" placeholder="留空 = 关闭语音输入（用上方「笔上对话」打字聊）">
     <select id="asr_mode" style="max-width:180px">
       <option value="ws">自建 WS 协议（2080ti）</option>
@@ -160,7 +272,8 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <input type="text" id="asr_model" placeholder="whisper-1" style="max-width:130px">
     <button class="btn test" onclick="test('asr','asr_base')">测试</button>
     <span class="res" id="r_asr"></span></div>
-  <div class="row"><label>TTS 服务</label>
+  <div class="sub">语音合成 TTS</div>
+<div class="row"><label>TTS 服务</label>
     <input type="text" id="tts_base" placeholder="留空 = 关闭语音播报（回答只显示在笔屏）">
     <select id="tts_mode" style="max-width:180px">
       <option value="ws">自建 WS 协议（2080ti）</option>
@@ -170,47 +283,41 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <button class="btn test" onclick="test('tts','tts_base')">测试</button>
     <span class="res" id="r_tts"></span></div>
   <div class="row"><label>音色</label>
-    <input type="text" id="tts_voice" placeholder="news-female">
+    <input type="text" id="tts_voice" placeholder="news-female" style="max-width:210px">
     <button class="btn test" onclick="pickVoices()">拉取音色</button>
+    <select id="voice_pick" class="hide" style="max-width:210px" onchange="if(this.value)$('tts_voice').value=this.value"></select>
     <button class="btn test" onclick="trySpeak()">试听（笔上朗读）</button>
-    <select id="voice_pick" style="max-width:170px" onchange="if(this.value)$('tts_voice').value=this.value"></select>
     <span class="res" id="r_voices"></span></div>
-  <div class="row"><label style="width:60px">语速</label>
-    <input type="number" id="tts_speed" step="0.1" min="0.5" max="2" style="max-width:80px"></div>
+  <div class="row"><label>语速</label>
+    <input type="number" id="tts_speed" step="0.1" min="0.5" max="2"></div>
   <div class="row"><label>自动播放回答</label>
-    <label style="width:auto"><input type="checkbox" id="auto_tts" checked> AI 回答自动 TTS 播报（仅当 TTS 已配置）</label></div>
-  <div class="tips">WS 模式追加 <code>/ws/asr</code>、<code>/ws/tts</code>；<b>OpenAI 兼容模式</b>地址填到版本路径（如 <code>https://网关/v1</code>，和 AI 同一个网关、
+    <label class="chk"><input type="checkbox" id="auto_tts" checked> AI 回答自动 TTS 播报（仅当 TTS 已配置）</label></div>
+  <details class="note"><summary>说明 · 实测结论</summary><div class="tips">WS 模式追加 <code>/ws/asr</code>、<code>/ws/tts</code>；<b>OpenAI 兼容模式</b>地址填到版本路径（如 <code>https://网关/v1</code>，和 AI 同一个网关、
     共用 <b>AI Key</b>），自动追加 <code>/audio/transcriptions</code>、<code>/audio/speech</code>，音色用标准名（alloy / onyx / nova…）。
     HTTP 模式的 ASR 是<b>整段转写</b>：说完（静音/松手）后才出文字，没有实时字幕；TTS 仍是逐句流式。<br>
-    留空时长按 203（说话）/202（重播）会明确提示「未配置」，不会进入无响应状态；其余功能不受影响。</div>
+    留空时长按 203（说话）/202（重播）会明确提示「未配置」，不会进入无响应状态；其余功能不受影响。</div></details>
 </div>
 
-<h2>网页访问</h2>
+</section>
+<section class="panel" data-tab="audio">
+<h2>拾音与回声消除 <span class="h2s">AEC · VAD · 通话模式</span></h2>
 <div class="card">
-  <div class="row"><label>访问密码</label>
-    <input type="password" id="web_pass" placeholder="留空 = 不鉴权（只在内网用）；非空 = HTTP Basic，用户名 veyra">
-    <span class="tips" id="auth_note"></span></div>
-  <div class="row"><label style="width:60px">端口</label>
-    <input type="number" id="web_port" value="8080" style="max-width:90px"></div>
-</div>
-
-<h2>语音增强 / 回声消除（仅在 ASR 已配置时生效）</h2>
-<div class="card">
-  <div class="row"><label>AEC 模式</label>
+  <div class="sub">AEC 与拾音通路</div>
+<div class="row"><label>AEC 模式</label>
     <select id="aec_mode" style="max-width:190px">
       <option value="sw">软件 AEC（本机可用）</option>
       <option value="both">软件 + 平台效果</option>
       <option value="hw">仅平台效果</option>
       <option value="off">关闭</option>
-    </select>
-    <label style="width:70px">采集源</label>
+    </select></div>
+  <div class="row"><label>采集源</label>
     <select id="asr_source" style="max-width:150px">
       <option value="mic">mic</option>
       <option value="voice_comm">voice_comm</option>
       <option value="voice_rec">voice_rec</option>
       <option value="unproc">unproc</option>
-    </select>
-    <label style="width:80px">输入增益</label>
+    </select></div>
+  <div class="row"><label>输入增益</label>
     <select id="asr_agc" style="max-width:190px">
       <option value="auto">自动 AGC（小声也收得清，默认）</option>
       <option value="off">关闭</option>
@@ -225,61 +332,78 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <select id="mic_warm" style="max-width:250px">
       <option value="0">关闭（默认：实测挂静音流这条路没用）</option>
       <option value="1">录音期间挂一条静音输出流（试验开关）</option>
-    </select>
-    <label style="width:80px">ADC 通路</label>
+    </select></div>
+  <div class="row"><label>ADC 通路</label>
     <select id="mic_path" style="max-width:220px">
       <option value="0">不碰 mixer（默认：App 无权限，开机已由 veyra.rc 钉好）</option>
       <option value="1">每次开录写 tinymix=Main Mic（试验开关）</option>
     </select></div>
-  <div class="row"><label>起始丢弃</label>
-    <input type="number" id="asr_preroll_ms" min="0" max="1000" step="10" style="max-width:90px">
+  <div class="sub">录音收尾（VAD）</div>
+<div class="row"><label>起始丢弃</label>
+    <input type="number" id="asr_preroll_ms" min="0" max="1000" step="10">
     <span class="tips">ms（停掉 TTS 后的 HAL 尾音）</span>
     <button class="btn ac test" onclick="echoTest()">回声自检</button>
     <button class="btn test" onclick="echoTest('voice_comm')">voice_comm 对照</button>
     <span class="res" id="r_echo"></span></div>
   <div class="row"><label>静音收尾</label>
-    <input type="number" id="asr_vad_ms" min="0" max="8000" step="100" style="max-width:90px">
+    <input type="number" id="asr_vad_ms" min="0" max="8000" step="100">
     <span class="tips">ms：检测到静音这么久就结束这段（<b>松手不会打断录音</b>）；0 = 关闭（松手即结束）。
       另有硬上限：单段最长 30 s、全程静音 8 s 后自动收尾</span></div>
-  <div class="row"><label>通话模式</label>
-    <label style="width:auto"><input type="checkbox" id="call_mode"> 通话模式（免按键连续对话；默认关 = 一问一答）</label>
-    <input type="number" id="call_vad_ms" min="120" max="4000" step="50" style="max-width:80px">
-    <span class="tips">ms 静音 = 这句话说完</span>
-    <input type="number" id="call_barge_ms" min="0" max="4000" step="50" style="max-width:80px">
+  <div class="sub">通话模式（免按键）</div>
+<div class="row"><label>通话模式</label>
+    <label class="chk"><input type="checkbox" id="call_mode"> 通话模式（免按键连续对话；默认关 = 一问一答）</label></div>
+  <div class="row"><label>说完静音</label>
+    <input type="number" id="call_vad_ms" min="120" max="4000" step="50">
+    <span class="tips">ms 静音 = 这句话说完</span></div>
+  <div class="row"><label>语音打断门限</label>
+    <input type="number" id="call_barge_ms" min="0" max="4000" step="50">
     <span class="tips">ms 连续人声才允许语音打断；<b>0 = 关闭</b>（用短按 203 打断）</span></div>
   <div class="row"><label>通话（远程）</label>
     <button class="btn ac" onclick="callSet('1')">接听</button>
     <button class="btn" onclick="callSet('0')">挂断</button>
     <button class="btn test" onclick="callSet('interrupt')">打断播报</button>
     <span class="res" id="r_call"></span></div>
-  <div class="tips"><b>一问一答（当前默认）</b>：长按 203 开始录 → 说话（说完安静 <code>asr_vad_ms</code> ms 自动收尾发送；
+  <details class="note"><summary>说明 · 实测结论</summary><div class="tips"><b>一问一答（当前默认）</b>：长按 203 开始录 → 说话（说完安静 <code>asr_vad_ms</code> ms 自动收尾发送；
     想立刻发送就再长按一次 202）→ 转写交给 AI（非流式，整段回答）→ TTS 逐句读出。<b>打断</b>：播报中长按 202 = 停下；
     长按 203 = 直接开始下一问（连同还在生成的部分一起取消）。<br>
     <b>通话模式（勾选后，像打电话）</b>：麦克风常驻，静音 <code>call_vad_ms</code> 就把这句送去 AI；
     通话中<b>短按 203 = 让它闭嘴</b>，<b>长按 203 = 挂断</b>。网关不流式时这模式体验一般，建议只在自建 WS 语音服务下开。<br>
     关于“直接开口打断”：实测这支笔的麦克风听见自己喇叭的电平（1000-4300，软件 AEC 之后）和人对它说话差不多响，
     任何能让人插话的门限也会让它自己掐断自己、再回答自己听见的词，所以 <code>call_barge_ms</code> 默认 0（关闭语音打断）。
-    想在安静环境里试：把它设成 600 左右，同时盯 <code>/api/metrics</code> 里的 <code>call_level/call_floor/call_threshold</code> 调。</div>
-  <div class="tips">这台固件没有可用的平台 AEC（<code>audio_effects.conf</code> 里 <code>pre_processing</code> 库被注释、Rockchip 3A 库与 <code>RK_VoicePara.bin</code> 缺失、也没有回环 PCM），所以默认软件 AEC：以我们自己播放的 TTS PCM 为参考、用 <code>getPlaybackHeadPosition()</code> 对齐、NLMS 自适应抵消，只在“边播边听”时才算。自检会自己播一段已知激励同时录音，直接给出抵消 dB 与延迟。</div>
+    想在安静环境里试：把它设成 600 左右，同时盯 <code>/api/metrics</code> 里的 <code>call_level/call_floor/call_threshold</code> 调。</div></details>
+  <details class="note"><summary>说明 · 实测结论</summary><div class="tips">这台固件没有可用的平台 AEC（<code>audio_effects.conf</code> 里 <code>pre_processing</code> 库被注释、Rockchip 3A 库与 <code>RK_VoicePara.bin</code> 缺失、也没有回环 PCM），所以默认软件 AEC：以我们自己播放的 TTS PCM 为参考、用 <code>getPlaybackHeadPosition()</code> 对齐、NLMS 自适应抵消，只在“边播边听”时才算。自检会自己播一段已知激励同时录音，直接给出抵消 dB 与延迟。</div></details>
 </div>
 
-<h2>MCP 工具（让 AI 能调用外部工具）</h2>
+</section>
+<section class="panel" data-tab="mcp">
+<h2>MCP 工具 <span class="h2s">让 AI 能调用外部工具</span></h2>
 <div class="card">
   <div class="row">
-    <label style="width:auto"><input type="checkbox" id="mcp_enabled"> 启用 MCP</label>
-    <label style="width:auto"><input type="checkbox" id="ai_route_tools"> 按问题挑工具组</label>
-    <span class="tips">只把这问用得上的工具组喂给模型（实测 119 个=13.7k tokens/轮，30 个=6.8k），
-      也少让它挑错工具；关掉=每轮都发全目录</span>
-    <label style="width:110px">最多调用次数</label>
-    <input type="number" id="mcp_max_calls" min="0" max="20" style="max-width:70px">
+    <label class="chk"><input type="checkbox" id="mcp_enabled"> 启用 MCP</label>
+    <label class="chk"><input type="checkbox" id="ai_route_tools"> 按问题挑工具组</label>
+    <label class="w">最多调用次数</label>
+    <input type="number" id="mcp_max_calls" min="0" max="20">
     <button class="btn test" onclick="test('mcp')">测试</button>
     <span class="res" id="r_mcp"></span></div>
-  <div id="mcpservers"></div>
+  <div class="tips">按问题挑工具组：只把这问用得上的工具组喂给模型（实测 119 个 = 13.7k tokens/轮，30 个 = 6.8k），
+    也少让它挑错工具；关掉 = 每轮都发全目录。</div>
   <div class="row"><button class="btn" onclick="addMcp()">+ 添加 MCP 服务</button></div>
-  <div class="tips">传输为 MCP <code>Streamable HTTP</code>（一条 JSON-RPC 一次 POST，响应可为 JSON 或 SSE），<code>initialize</code> → <code>tools/list</code> → <code>tools/call</code>。保存后每次 AI 请求自动带上这些工具，模型发起调用时由笔端执行并把结果回灌。headers 支持 JSON 或 <code>K:v;K:v</code>。<br>每个服务的「<b>工具列表</b>」列出全部工具名+描述：取消勾选可只禁用<b>某一个工具</b>（保存后模型就看不到它）；「用」勾选框开关整个服务。目录笔上缓存 10 分钟，保存配置即刷新。<br>MCP 端点一般是 <b>Bearer 认证</b>：令牌填进“Bearer token”框，笔上每个请求（含 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code> 以及失效会话的重握手）都会带 <code>Authorization: Bearer …</code>；headers 里显式写了 <code>Authorization</code> 则以其为准。令牌是密钥：未鉴权的 <code>/api/config</code> 只回 <code>********</code>，原样保存不会改它，清空才是删除。</div>
+  <div id="mcpservers"></div>
+  <details class="note"><summary>说明 · 实测结论</summary><div class="tips">传输为 MCP <code>Streamable HTTP</code>（一条 JSON-RPC 一次 POST，响应可为 JSON 或 SSE），<code>initialize</code> → <code>tools/list</code> → <code>tools/call</code>。保存后每次 AI 请求自动带上这些工具，模型发起调用时由笔端执行并把结果回灌。headers 支持 JSON 或 <code>K:v;K:v</code>。<br>每个服务的「<b>工具列表</b>」列出全部工具名+描述：取消勾选可只禁用<b>某一个工具</b>（保存后模型就看不到它）；「用」勾选框开关整个服务。目录笔上缓存 10 分钟，保存配置即刷新。<br>MCP 端点一般是 <b>Bearer 认证</b>：令牌填进“Bearer token”框，笔上每个请求（含 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code> 以及失效会话的重握手）都会带 <code>Authorization: Bearer …</code>；headers 里显式写了 <code>Authorization</code> 则以其为准。令牌是密钥：未鉴权的 <code>/api/config</code> 只回 <code>********</code>，原样保存不会改它，清空才是删除。</div></details>
 </div>
 
-<h2>远程访问（PassNAT frp 隧道）</h2>
+</section>
+<section class="panel" data-tab="net">
+<h2>网络与访问 <span class="h2s">网页密码 · 端口 · frp 隧道</span></h2>
+<div class="two">
+<div class="card">
+  <div class="row"><label>访问密码</label>
+    <input type="password" id="web_pass" placeholder="留空 = 不鉴权（只在内网用）；非空 = HTTP Basic，用户名 veyra">
+    <span class="tips" id="auth_note"></span></div>
+  <div class="row"><label>端口</label>
+    <input type="number" id="web_port" value="8080"></div>
+</div>
+
 <div class="card">
   <div class="row">
     <span class="res" id="r_frpc"></span>
@@ -291,41 +415,41 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
     <button class="btn ac" onclick="saveFrpc()">保存并应用</button>
     <span class="tips" id="frpc_err"></span>
   </div>
-  <div class="tips">改的是笔上的 <code>/data/local/tmp/veyra/frpc.toml</code>（PassNAT 生成，一般只动 <code>[[proxies]]</code>）。
+  <details class="note"><summary>说明 · 实测结论</summary><div class="tips">改的是笔上的 <code>/data/local/tmp/veyra/frpc.toml</code>（PassNAT 生成，一般只动 <code>[[proxies]]</code>）。
     点“保存并应用”只是把候选配置交给 root 侧（<code>files/frp/frpc.pending.toml</code>）：root 用
     <code>frpc verify</code> 校验通过才替换 <code>frpc.toml</code> 并重启隧道（≤10 s，旧配置留 <code>frpc.toml.bak</code>，
     frpc 一起就回滚）。删掉 <code>localPort = 5555</code>（adb）会被拒绝——那会连远程 adb 一起断；
     实在要删就在配置里加一行 <code># veyra-allow-no-adb</code>。
     公网 <code>IP:端口</code> 由 PassNAT 分配，只能看它的面板；隧道本身 frp 0.7x 默认走 TLS。
-    <b>8080 一映射到公网，就把上面的“访问密码”设上</b>（用户名 <code>veyra</code>）。</div>
+    <b>8080 一映射到公网，就把上面的“访问密码”设上</b>（用户名 <code>veyra</code>）。</div></details>
 </div>
 
-<h2>对话记录（笔上所有对话：语音 / 网页）</h2>
+
+</div>
+</section>
+<section class="panel" data-tab="hist">
+<h2>对话记录 <span class="h2s">笔上所有对话（语音 / 网页）</span></h2>
 <div class="card">
   <div class="row"><button class="btn ac" onclick="loadHist(true)">刷新</button>
     <button class="btn test" onclick="clearHist()">清空对话记录（AI 上下文 + 笔上记录）</button>
-    <span class="res" id="r_hist"></span>
-    <span class="tips">笔屏顶部下滑也能看到同一份记录；这里保留最近 100 轮，AI 的上下文仍是最近 20 轮。
-      「清空」只清这两样，<b>不碰 MCP 长期记忆</b></span></div>
+    <span class="res" id="r_hist"></span></div>
+  <div class="tips">笔屏顶部下滑也能看到同一份记录；这里保留最近 100 轮，AI 的上下文仍是最近 20 轮。
+    「清空」只清这两样，<b>不碰 MCP 长期记忆</b>。</div>
   <div id="hist_out" class="hist"><span class="tips">加载中…</span></div>
 </div>
 
-<h2>实时状态</h2>
+</section>
+<section class="panel" data-tab="stat">
+<h2>实时状态 <span class="h2s">2 秒刷新一次</span></h2>
 <div class="card">
-  <div class="row" style="margin-bottom:10px">
-    <span><span class="dot idle" id="d_asr"></span>ASR</span>
-    <span><span class="dot idle" id="d_tts"></span>TTS</span>
-    <span><span class="dot idle" id="d_ai"></span>AI</span>
-    <span><span class="dot idle" id="d_mcp"></span>MCP</span>
-    <span><span class="dot idle" id="d_aec"></span>AEC</span>
-    <span style="margin-left:auto" id="svc_time" class="tips"></span>
-  </div>
+  <div class="sub">系统资源</div>
   <div class="grid" id="mon"></div>
-  <div class="tips" style="margin-top:8px" id="lat"></div>
+  <div class="sub">实测延迟（最近一次成功）</div>
+  <div class="tips" id="lat"></div>
 </div>
-
+</section>
+</main>
 <div id="toast"></div>
-
 <script>
 const $=id=>document.getElementById(id);
 const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',dns_override:'',tts_voice:'',tts_speed:'',auto_tts:'',web_port:'',web_pass:'',
@@ -336,6 +460,9 @@ const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',dns_overr
 let MCPS=[];
 // what the server sends instead of a secret when the request had no user+password
 const REDACTED='********';
+// ConfigStore.getBoolean() answers true/false, but a POST body carries "1"/"0" strings:
+// a plain `!!v` would light up a switch that is off (the string "0" is truthy).
+const on=(v)=>v===true||v==='1'||(typeof v==='string'&&v.toLowerCase()==='true');
 function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
 async function api(path,method,body){
   const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
@@ -346,15 +473,15 @@ async function load(){
   const c=await api('/api/config','GET');
   for(const k in FIELDS){
     const v=c[k];
-    if(k==='auto_tts')$('auto_tts').checked=!!v;
-    else if(k==='call_mode')$('call_mode').checked=!!v;
+    if(k==='auto_tts')$('auto_tts').checked=on(v);
+    else if(k==='call_mode')$('call_mode').checked=on(v);
     else if(k==='call_vad_ms'||k==='call_barge_ms')$(k).value=v;
     else if(k==='tts_speed')$('tts_speed').value=v;
     else if(k==='web_port'||k==='asr_preroll_ms'||k==='asr_vad_ms'||k==='mcp_max_calls')$(k).value=v;
-    else if(k==='mcp_enabled')$('mcp_enabled').checked=!!v;
-    else if(k==='ai_route_tools')$('ai_route_tools').checked=!!v;
-    else if(k==='ai_stream')$(k).value=v?'1':'0';
-    else if(k==='mic_warm'||k==='mic_path')$(k).value=v?'1':'0';
+    else if(k==='mcp_enabled')$('mcp_enabled').checked=on(v);
+    else if(k==='ai_route_tools')$('ai_route_tools').checked=on(v);
+    else if(k==='ai_stream')$(k).value=on(v)?'1':'0';
+    else if(k==='mic_warm'||k==='mic_path')$(k).value=on(v)?'1':'0';
     else if(k==='asr_capture')$(k).value=v||'android';
     else if(k==='ai_api'||k==='ai_reasoning'||k==='aec_mode'||k==='asr_source'
       ||k==='asr_agc'
@@ -589,15 +716,17 @@ async function clearHist(){
   const r=await api('/api/history_clear','POST',{});
   el.className='res '+(r.ok?'ok':'bad');
   el.textContent=(r.ok?'✓ 已清空 ':'✗ ')+(r.detail||'');
-  if(r.ok){loadHist(false);refresh(true)}
+  if(r.ok){loadHist(false);refresh()}
 }
 async function pickModels(){
   const el=$('r_models');el.className='res';el.textContent='拉取中…';
   const r=await api('/api/models','POST',{base:$('ai_base').value,key:$('ai_key').value});
   if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
   const ms=r.models||[];
+  $('model_pick').classList.remove('hide');
   $('model_pick').innerHTML='<option value="">选择模型 ('+ms.length+')</option>'+ms.map(m=>'<option>'+esc(m)+'</option>').join('');
   if(!$('ai_model').value&&ms.length)$('ai_model').value=ms[0];
+  if(!ms.length)$('model_pick').classList.add('hide');
   el.className='res ok';el.textContent='✓ '+ms.length+' 个 · '+r.ms+'ms';
 }
 async function pickVoices(){
@@ -605,8 +734,10 @@ async function pickVoices(){
   const r=await api('/api/voices','POST',{base:$('tts_base').value});
   if(!r.ok){el.className='res bad';el.textContent='✗ '+(r.detail||'失败');return}
   const vs=r.voices||[];
+  $('voice_pick').classList.remove('hide');
   $('voice_pick').innerHTML='<option value="">选择音色 ('+vs.length+')</option>'+vs.map(v=>'<option>'+esc(v)+'</option>').join('');
   if(!($('tts_voice').value||'')){if(r.default_voice)$('tts_voice').value=r.default_voice;else if(vs.length)$('tts_voice').value=vs[0]}
+  if(!vs.length)$('voice_pick').classList.add('hide');
   el.className='res ok';el.textContent='✓ '+vs.length+' 个 · '+r.ms+'ms';
 }
 async function callSet(on){
@@ -668,6 +799,7 @@ async function save(quiet){
   };
   const hadPass=!!($('web_pass').dataset.prev);
   const r=await api('/api/config','POST',body);
+  DIRTY=false;$('dirty').classList.add('hide');
   if(quiet)return r;
   $('web_pass').dataset.prev=body.web_pass?'1':'';
   toast('已保存 ✓');
@@ -690,7 +822,9 @@ async function loadHist(manual){
     else if(e.tag)who=who+'（'+e.tag+'）';
     const t=e.ts?new Date(e.ts*1000).toLocaleString():'';
     h+='<div class="e"><span class="who">'+escH(t)+' · '+escH(who)+'</span>'
-      +'<pre>'+escH(e.text||'')+'</pre></div>';
+      +(e.role==='assistant'
+        ?'<div class="md">'+mdHtml(e.text||'')+'</div>'      // AI 的回答带 markdown：按原样渲染，不再是一堆星号
+        :'<pre>'+escH(e.text||'')+'</pre>')+'</div>';
   }
   box.innerHTML=h;
   if(el){el.className='res ok';el.textContent='✓ '+log.length+' 条'}
@@ -703,7 +837,7 @@ async function test(which,id){
   if(r.ok){el.className='res ok';el.textContent='✓ '+r.ms+'ms'+(r.voices?' · '+r.voices.join('/'):'')+(r.detail?' · '+r.detail:'')+via}
   else{el.className='res bad';el.textContent='✗ '+(r.detail||'失败')+via}
   if(r.hint)toast(r.hint);
-  refresh(true);
+  refresh();
 }
 // 'wide' is for long free-text values (MCP tool names, an AEC line): the cell takes a
 // full row and the value drops to small mono instead of bursting the 150px track
@@ -711,16 +845,24 @@ function cell(k,v,bar,hot,wide){
   return '<div class="cell'+(wide?' wide':'')+'"><div class="k">'+k+'</div><div class="v'+(wide?' sm':'')+'">'+v+'</div>'
     +(bar!=null?'<div class="bar"><i class="'+(hot?'hot':'')+'" style="width:'+bar+'%"></i></div>':'')+'</div>';
 }
-async function refresh(now){
+let DIRTY=false;
+function markDirty(){if(!DIRTY){DIRTY=true;$('dirty').classList.remove('hide')}}
+async function refresh(){
   let m;
   try{m=await api('/api/metrics','GET')}catch(e){return}
   $('svc_time').textContent='更新 '+new Date().toLocaleTimeString();
-  for(const s of ['asr','tts','mcp']){
-    $('d_'+s).className='dot '+(m['st_'+s]||'idle');
+  for(const s of ['asr','tts','ai','mcp','call']){
+    const el=$('d_'+s);if(el)el.className='dot '+(m['st_'+s]||'idle');
   }
   const a=m.aec||{};
   $('d_aec').className='dot '+(a.locked?'up':(a.mode==='off'?'idle':'warn'));
   const g=(kb)=>kb>=1024*1024?(kb/1048576).toFixed(2)+' GB':(kb/1024).toFixed(0)+' MB';
+  $('k_batt').textContent=m.batt_pct+'%'+(m.batt_plugged&&m.batt_plugged!=='none'?'⚡':'');
+  $('pill_call').classList.toggle('hide',m.st_call!=='on');
+  $('k_cpu').textContent=(m.cpu_total!=null?m.cpu_total:'?')+'%';
+  let tm=0;for(let i=0;i<3;i++)tm=Math.max(tm,(m.temp_milli[i]||0)/1000);
+  $('k_temp').textContent=tm>0?tm.toFixed(1)+'°C':'—';
+  $('k_mem').textContent=g(m.mem_avail_kb)+' 可用';
   let h='';
   for(let i=0;i<4;i++){
     const p=m.cpu[i]||0;
@@ -744,13 +886,15 @@ async function refresh(now){
   h+=cell('电池',m.batt_pct+'% · '+(m.batt_plugged==='none'?'电池':m.batt_plugged));
   h+=cell('网络 (2s)',m.net_rx_kb+' KB↓ / '+m.net_tx_kb+' KB↑');
   h+=cell('AEC',(a.mode||'off')+(a.locked?(' · 锁定 '+a.delay_ms+'ms · '+a.cancel_db+' dB'):' · 待触发'));
-  if(m.mcp_tools)h+=cell('MCP 工具',m.mcp_tools);
+  if(m.mcp_tools){h+=cell('MCP 工具',m.mcp_tools);$('p_mcp').textContent=m.mcp_tools}
+  if(m.call_level!=null&&(m.st_call==='on'||(m.call_level||0)>0))
+    h+=cell('通话电平（当前/门限/底噪）',m.call_level+' / '+m.call_threshold+' / '+m.call_floor,null,false,true);
   const act=m.ai_activity||'空闲';
   h+=cell('AI 活动',escH(act),null,false,act.length>14);
   $('mon').innerHTML=h;
   const f=(v)=>v<0?'—':(v/1000).toFixed(2)+' s';
-  $('lat').textContent='实测延迟：ASR 首字幕 '+f(m.lat_asr_ms)+'　TTS 首音 '+f(m.lat_tts_ms)+'　AI 首 token '+f(m.lat_ai_ms);
-  if(now)location.reload();
+  $('lat').textContent='ASR 首字幕 '+f(m.lat_asr_ms)+' · TTS 首音 '+f(m.lat_tts_ms)+' · AI 首 token '+f(m.lat_ai_ms);
+  $('k_act').textContent=act;$('k_act').title=act;
 }
 async function loadFrpc(force){
   const ta=$('frpc_text'), el=$('frpc_state');
@@ -781,11 +925,36 @@ async function saveFrpc(){
   setTimeout(()=>loadFrpc(true),6000);
 }
 $('frpc_text').addEventListener('input',()=>{$('frpc_text').dataset.dirty='1'});
+// ---------- tabs: the page is long, so only one group is visible at a time ----------
+const TABS=[['chat','对话'],['ai','AI'],['voice','语音'],['audio','拾音 · AEC'],['mcp','MCP'],
+  ['net','网络 · 访问'],['hist','记录'],['stat','状态']];
+function showTab(id,remember){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.dataset.tab===id));
+  document.querySelectorAll('#tabs button').forEach(b=>{
+    const on=b.dataset.tab===id;b.classList.toggle('on',on);if(on)b.setAttribute('aria-selected','true');else b.removeAttribute('aria-selected')});
+  if(remember!==false){try{localStorage.setItem('veyra_tab',id)}catch(e){}}
+  try{history.replaceState(null,'','#'+id)}catch(e){}
+  window.scrollTo(0,0);
+}
+function initTabs(){
+  $('tabs').innerHTML=TABS.map(t=>'<button type="button" data-tab="'+t[0]+'">'+t[1]+'</button>').join('');
+  $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+  let id=(location.hash||'').slice(1);
+  try{id=id||localStorage.getItem('veyra_tab')||''}catch(e){}
+  if(!TABS.some(t=>t[0]===id))id='chat';
+  showTab(id,false);
+}
+document.addEventListener('input',markDirty);
+document.addEventListener('change',markDirty);
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&(e.key==='s'||e.key==='S')){e.preventDefault();save()}
+});
+initTabs();
 load().then(()=>{
   $('web_pass').dataset.prev=$('web_pass').value?'1':'';
-  refresh(false);
+  refresh();
   loadFrpc(true);
-  setInterval(()=>refresh(false),2000);
+  setInterval(()=>{if(!document.hidden)refresh()},2000);
   loadHist(false);
   setInterval(()=>loadFrpc(false),8000);
 });

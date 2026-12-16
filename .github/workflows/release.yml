@@ -50,6 +50,13 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt2"
           test -f "$ANDROID_HOME/platforms/${PLATFORM}/android.jar"
 
+      # 网页端的功能冒烟测试（tools/page-check.js）需要 jsdom；装不上就只是跳过检查
+      - name: jsdom for the page smoke test (optional)
+        run: |
+          mkdir -p jsdom && cd jsdom
+          npm init -y > /dev/null 2>&1
+          npm install --no-audit --no-fund --silent jsdom@24 || echo "jsdom 没装上：page-check 会跳过"
+
       - name: changes since the previous tag
         run: |
           # 直接 push 提交、没有 PR，所以 auto release notes 基本是空的：自己列一遍

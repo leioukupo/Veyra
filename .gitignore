@@ -22,3 +22,8 @@ gateway/hub.config
 # generated PassNAT tunnel config: relay address + account id
 # (commit tools/frpc.toml.example instead)
 tools/frpc.toml
+
+# jsdom for tools/page-check.js (CI installs it here; never committed)
+jsdom/
+package.json
+package-lock.json

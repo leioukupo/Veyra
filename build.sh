@@ -77,6 +77,11 @@ else
   echo "js-check: skipped (no node on PATH)"
 fi
 
+if command -v node >/dev/null 2>&1; then
+  # functional smoke test of the page (needs jsdom; skipped when it is absent)
+  NODE_PATH="jsdom/node_modules:$NODE_PATH" node tools/page-check.js web/index.html || exit 1
+fi
+
 echo "== api check (JDK-only members leaking into API 27)"
 DEXDUMP=$BT/dexdump python3 tools/api-check.py $OUT/work/dex/classes.dex $PLATFORM
 echo "OK: $APK ($(du -h $APK | cut -f1))"

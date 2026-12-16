@@ -5,13 +5,20 @@ import fs from 'fs';
 import vm from 'vm';
 
 const base = process.env.BASE || 'http://127.0.0.1:18080';
-const auth = 'Basic ' + Buffer.from(process.env.BASIC || 'veyra:@leioukupo3026187875').toString('base64');
+// the pen's web password must not live in a tracked file: BASIC wins, else key/web-basic (gitignored)
+const basic = process.env.BASIC ||
+  (fs.existsSync('key/web-basic') ? fs.readFileSync('key/web-basic', 'utf8').trim() : '');
+if (!basic) {
+  console.error('no credentials: set BASIC=user:password, or put it in key/web-basic (key/ is gitignored)');
+  process.exit(1);
+}
+const auth = 'Basic ' + Buffer.from(basic).toString('base64');
 
 const els = new Map();
 function el(id) {
   if (!els.has(id)) {
     els.set(id, { id, value: '', checked: false, textContent: '', innerHTML: '',
-      dataset: {}, classList: { add() {}, remove() {}, contains: () => false },
+      dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
       addEventListener() {}, focus() {}, blur() {}, click() {},
       appendChild() {}, remove() {}, querySelectorAll: () => [] });
   }
@@ -23,7 +30,15 @@ const ctx = vm.createContext({
   setTimeout,
   setInterval: () => 0,
   clearInterval: () => {},
-  document: { getElementById: el },
+  // the page also touches these since the layout rework (tabs + sticky status bar)
+  document: { getElementById: el, addEventListener() {}, hidden: false,
+    querySelectorAll: () => [], createElement: () => el('__created'),
+    body: { appendChild() {} } },
+  window: { scrollTo() {}, addEventListener() {}, localStorage: { getItem: () => null, setItem() {} } },
+  localStorage: { getItem: () => null, setItem() {} },
+  history: { replaceState() {} },
+  location: { hash: '', reload() { throw new Error('page called location.reload()'); } },
+  navigator: { clipboard: {} },
   fetch: (path, opts) => fetch(base + path, {
     ...opts,
     headers: { ...(opts && opts.headers), Authorization: auth },
@@ -39,12 +54,17 @@ vm.runInContext(code, ctx, { filename: 'web/index.html' });
 
 await vm.runInContext('load()', ctx);
 const fields = Object.keys(vm.runInContext('FIELDS', ctx));
+// checkboxes only ever carry .checked - report that, or an off switch looks like a lost field
+const CHECKED = ['auto_tts', 'call_mode', 'mcp_enabled', 'ai_route_tools'];
 let empty = 0;
 for (const k of fields) {
   const e = el(k);
-  const v = typeof e.checked === 'boolean' && (e.value === '' && e.checked) ? String(e.checked) : String(e.value);
+  const v = CHECKED.includes(k) ? String(e.checked) : String(e.value);
   if (v === '') empty++;
-  console.log((v === '' ? 'EMPTY ' : '      ') + k + ' = ' + v.slice(0, 60));
+  // never print a secret: this tool is run over a forwarded port in a terminal full of logs
+  const secret = /(_key|_pass|token)$/i.test(k) && v !== '';
+  console.log((v === '' ? 'EMPTY ' : '      ') + k + ' = ' +
+    (secret ? '(redacted, ' + v.length + ' chars)' : v.slice(0, 60)));
 }
 const mcps = vm.runInContext('MCPS', ctx);
 console.log('mcp_servers = ' + mcps.length + ' row(s), rows html len ' + el('mcpservers').innerHTML.length);
