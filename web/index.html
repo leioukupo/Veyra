@@ -246,6 +246,22 @@ table.tools td{border:0;border-bottom:1px solid #1c2530;padding:3px 8px;text-ali
       <option value="auto">自动 AGC（小声也收得清，默认）</option>
       <option value="off">关闭</option>
     </select></div>
+  <div class="row"><label>拾音来源</label>
+    <select id="asr_capture" style="max-width:260px">
+      <option value="android">Android AudioRecord（默认，实测能听见：真麦 = PDM card0/dev1）</option>
+      <option value="auto">自动：优先 root 侧 ALSA，失败回退 AudioRecord</option>
+      <option value="alsa">只用 ALSA card0/dev1（root 直采 PDM，需 micd 在跑）</option>
+    </select></div>
+  <div class="row"><label>拾音自愈</label>
+    <select id="mic_warm" style="max-width:250px">
+      <option value="0">关闭（默认：实测挂静音流这条路没用）</option>
+      <option value="1">录音期间挂一条静音输出流（试验开关）</option>
+    </select>
+    <label style="width:80px">ADC 通路</label>
+    <select id="mic_path" style="max-width:220px">
+      <option value="0">不碰 mixer（默认：App 无权限，开机已由 veyra.rc 钉好）</option>
+      <option value="1">每次开录写 tinymix=Main Mic（试验开关）</option>
+    </select></div>
   <div class="row"><label>起始丢弃</label>
     <input type="number" id="asr_preroll_ms" min="0" max="1000" step="10" style="max-width:90px">
     <span class="tips">ms（停掉 TTS 后的 HAL 尾音）</span>
@@ -344,7 +360,8 @@ const $=id=>document.getElementById(id);
 const FIELDS={asr_base:'',tts_base:'',ai_base:'',ai_model:'',ai_key:'',gateway_base:'',gateway_token:'',gateway_agent:'',dns_override:'',tts_voice:'',tts_speed:'',auto_tts:'',web_port:'',web_pass:'',
   ai_api:'',ai_stream:'',ai_reasoning:'',ai_system:'',aec_mode:'',asr_source:'',asr_agc:'',asr_preroll_ms:'',asr_vad_ms:'',
   asr_mode:'',tts_mode:'',asr_model:'',tts_model:'',
-  call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:''};
+  call_mode:'',call_vad_ms:'',call_barge_ms:'',mcp_enabled:'',mcp_max_calls:'',
+  mic_warm:'',mic_path:'',asr_capture:''};
 let MCPS=[];
 // what the server sends instead of a secret when the request had no user+password
 const REDACTED='********';
@@ -365,6 +382,8 @@ async function load(){
     else if(k==='web_port'||k==='asr_preroll_ms'||k==='asr_vad_ms'||k==='mcp_max_calls')$(k).value=v;
     else if(k==='mcp_enabled')$('mcp_enabled').checked=!!v;
     else if(k==='ai_stream')$(k).value=v?'1':'0';
+    else if(k==='mic_warm'||k==='mic_path')$(k).value=v?'1':'0';
+    else if(k==='asr_capture')$(k).value=v||'android';
     else if(k==='ai_api'||k==='ai_reasoning'||k==='aec_mode'||k==='asr_source'
       ||k==='asr_agc'
       ||k==='asr_mode'||k==='tts_mode')$(k).value=v;
@@ -774,7 +793,8 @@ async function save(quiet){
     asr_mode:$('asr_mode').value, tts_mode:$('tts_mode').value,
     asr_model:$('asr_model').value, tts_model:$('tts_model').value,
     aec_mode:$('aec_mode').value, asr_source:$('asr_source').value,
-    asr_agc:$('asr_agc').value,
+    asr_agc:$('asr_agc').value, asr_capture:$('asr_capture').value,
+    mic_warm:$('mic_warm').value, mic_path:$('mic_path').value,
     asr_preroll_ms:$('asr_preroll_ms').value, mcp_enabled:$('mcp_enabled').checked?'1':'0',
     mcp_max_calls:$('mcp_max_calls').value, asr_vad_ms:$('asr_vad_ms').value,
     call_mode:$('call_mode').checked?'1':'0',

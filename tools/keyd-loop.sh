@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Supervise the Veyra key companion (restart-on-death). Started by init
-# (/system/etc/init/veyra.rc); service.d is only a fallback for that one file.
+# (/system/etc/init/veyra.rc) - the only root hook that reliably runs on this unit.
 # first arg = the adc-keys node, remaining args = extra nodes to watch
 # (rk8xx_pwrkey carries the power key, whose 116 the framework cannot map either)
 DEV=${1:-/dev/input/event2}
@@ -9,6 +9,10 @@ if [ $# -gt 0 ]; then shift; fi
 EXTRA=${*:-"/dev/input/event0"}
 DIR=/data/local/tmp/veyra
 JAR=$DIR/veyra-keys.jar
+# boot-time mic path fix as well (background: keyd must not wait on the sound card).
+# The init oneshot in veyra.rc covers a late boot, this one covers a keyd restart.
+[ -x $DIR/micpath.sh ] && $DIR/micpath.sh >/dev/null 2>&1 &
+
 LOG=$DIR/keyd.log
 PID=$DIR/keyd.pid
 echo $$ > $PID

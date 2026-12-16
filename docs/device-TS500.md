@@ -127,7 +127,8 @@
 - 采集时：100%，4228 mV，18.8 °C，USB 供电中
 - **采集麦克风通路每次开机复位成 `MIC OFF`**：`tinymix 1 1` = Main Mic（`tinymix 1` 输出里
   `>` 前缀才是当前值，例如 `Capture MIC Path: MIC OFF >Main Mic …` 表示当前已是 Main Mic）；
-  本项目由 `/data/adb/service.d/veyra.sh` 每次开机复位
+  本项目现由 `/system/etc/init/veyra.rc` 的 oneshot `veyra_micpath` 每次开机复位
+  （`/data/adb/service.d/` 是 Magisk 特性，这台 unit 没有 Magisk，那里放什么都不会执行）
 - **空闲时显示 `MIC OFF` 不是"开机丢失"，而是 HAL 的正常行为**（2026-11-02 实测）：
   `audio.primary.rk30board.so` 的 `route_set_input_source` 在 input stream 启动时置 `Main Mic`，
   `in_standby`（采集流停止）时改回 `MIC OFF`。App 侧 `POST /api/audio_test` 录音的 3 s 内通路稳定
@@ -136,6 +137,20 @@
   `MIC OFF` → 全零静音（rms 0）；`Main Mic` → 环境噪声底（rms≈128）。
   → **走 `AudioRecord` 的真实 ASR 不会静音**；`service.d` 的 `tinymix 1 1` 只影响空闲态，
   便于 tinycap 这类绕过 HAL 的调试工具（tinycap 的文件参数必须写在选项**前面**）
+- **2026-12-16 复测更正（曾据此把硬件判死，务必看清）**：真麦克风挂在 **PDM（card 0 / dev 1）**，
+  而这条链的 codec 侧就是 rk817（`ff0a0000.pdm-rk817-hifi`），所以它同样受 `Capture MIC Path` 支配。
+  `POST /api/audio_test` 在 8000/16000/22050/24000/44100/48000、单声道与双声道下**全部录到真实人声**
+  （rms 698~1090，max 27421~32543；用笔自己的喇叭念话做激励时 pcm1c 直采 peak 6055~9878）。
+  **card 0 / dev 0（rk817 I2S 采集）在这颗板子上没接线**：`Main Mic`(IN1P) 只有 ~220 码的悬浮底噪，
+  喇叭念话时也只抬到 288（+30%，纯电性串扰）；`Hands Free Mic`(IN2P) 全零。
+  → 谁把拾音指向 dev0，谁就「按住说话没反应」；`asr_capture` 默认已改回 `android`，
+  `tools/micd.sh`（root 直采备选）也已从 `-d 0` 改成 `-d 1`。
+  `veyra_micpath` 依然必要：直采（micd/tinycap）没有它就只有数字零，框架流则靠 HAL
+  `route_set_input_source` 自己复位。ASoC 开机那两条
+  `no source widget found for MICBIAS1 / no sink widget found for IN1P` 是**无害告警**：
+  DT 的 routing 名（MICBIAS1/IN1P/HPOL）是主线 rk817 驱动的写法，板上跑的是 Rockchip 厂商版
+  rk817（DAPM 只有 HiFi/Voice Playback/Capture 四个 widget + 两个 enum kcontrol），
+  模拟通路走 kcontrol 而不走 DAPM route，**不需要改 DT/重烧内核**。
 - **播放侧与采集侧对称**（2026-11-03 实测）：输出流启动时 `alsa_route: route_set_controls() set route 0`
   （`tinymix 0` = `Playback Path`，`OFF` → `SPK`），停止后约 3 s 是 `set route 24` +
   `AudioHardwareTiny: close device`。⚠ 切换比流启动晚 ~1 s，所以刚 `start_output_stream` 就读

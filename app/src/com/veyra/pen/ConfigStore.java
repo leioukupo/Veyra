@@ -96,6 +96,27 @@ public class ConfigStore {
     /** Software capture gain: "auto" (AGC, default) or "off". */
     public String asrAgc()     { return sp.getString("asr_agc", "auto"); }
     public int    asrPrerollMs(){ return sp.getInt("asr_preroll_ms", 150); }
+    /**
+     * Experiment switch: hold a silent output stream open while the mic captures. Changed
+     * nothing on this board (the HAL keeps feeding the same route either way), so it is
+     * off - see docs/device-TS500.md, 2026-12-16.
+     */
+    public boolean micWarm()   { return sp.getBoolean("mic_warm", false); }
+    /**
+     * Experiment switch: re-assert "Capture MIC Path = Main Mic" with tinymix at the start
+     * of every take. An unprivileged app cannot open /dev/snd/controlC0 (root:audio 0660)
+     * so this can only fail here; the boot reset is init's job (/system/etc/init/veyra.rc).
+     */
+    public boolean micPath()   { return sp.getBoolean("mic_path", false); }
+    /**
+     * Where the microphone samples come from. "android" = AudioRecord, and that is the
+     * working path: the mic hangs off the PDM input (card 0 device 1) which is exactly what
+     * the vendor HAL feeds the framework - measured 2026-12-16 at 8k/16k/22.05k/24k/44.1k/
+     * 48k, mono and stereo alike, rms 700-1100 and peak ~27k on speech. "alsa" = the root
+     * helper (tools/micd.sh) captures card0/dev1 directly; "auto" tries alsa then falls
+     * back. card0/dev0 (rk817 I2S capture) is unwired on this unit: flat ~220 code floor.
+     */
+    public String asrCapture() { return sp.getString("asr_capture", "android"); }
     /** Silence endpointing window; 0 = off (release of the talk key ends the utterance). */
     public int    asrVadMs()   { return sp.getInt("asr_vad_ms", 900); }
     /**
@@ -145,6 +166,7 @@ public class ConfigStore {
             case "aec_mode":
             case "asr_source":
             case "asr_agc":
+            case "asr_capture":
                 sp.edit().putString(key, value == null ? "" : value.trim()).apply();
                 break;
             case "dns_override":
@@ -176,6 +198,8 @@ public class ConfigStore {
             case "auto_tts":
             case "ai_stream":
             case "call_mode":
+            case "mic_warm":
+            case "mic_path":
                 sp.edit().putBoolean(key, "1".equals(value) || "true".equalsIgnoreCase(value)).apply();
                 break;
             case "call_vad_ms":
@@ -409,8 +433,11 @@ public class ConfigStore {
             o.put("aec_mode", aecMode());
             o.put("asr_source", asrSource());
             o.put("asr_agc", asrAgc());
+            o.put("asr_capture", asrCapture());
             o.put("asr_preroll_ms", asrPrerollMs());
             o.put("asr_vad_ms", asrVadMs());
+            o.put("mic_warm", micWarm());
+            o.put("mic_path", micPath());
             o.put("call_mode", callMode());
             o.put("call_vad_ms", callVadMs());
             o.put("call_barge_ms", callBargeMs());

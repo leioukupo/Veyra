@@ -1,8 +1,26 @@
-# Veyra pen: root-side key companion (see tools/README.md).
-# Installed to /system/etc/init/veyra.rc by tools/install-device.sh so that init
-# starts it at boot and respawns it if it ever dies - a shell started from
-# Magisk service.d gets killed with the service that launched it.
+# Veyra pen: root-side boot fixes (see tools/README.md).
+# Installed to /system/etc/init/veyra.rc by tools/install-device.sh. init starts the
+# key companion at boot and respawns it if it dies - a shell started from Magisk
+# service.d gets killed with the service that launched it, and on this unit service.d
+# never runs at all (no Magisk), which is why the mic path fix lives here too.
 service veyra_keyd /system/bin/sh /data/local/tmp/veyra/keyd-loop.sh
     class core
     user root
     seclabel u:r:su:s0
+
+# the mic bridge: streams card0/dev0 (the real mic) to com.veyra.pen (tools/micd.sh)
+service veyra_micd /system/bin/sh /data/local/tmp/veyra/micd-loop.sh
+    class core
+    user root
+    seclabel u:r:su:s0
+
+# one-shot: open the rk817 capture route after boot (tools/micpath.sh)
+service veyra_micpath /system/bin/sh /data/local/tmp/veyra/micpath.sh
+    class core
+    user root
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start veyra_micpath

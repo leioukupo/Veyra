@@ -79,6 +79,11 @@ public class AsrLink {
     private volatile String connectedBase = "";
 
     private AudioRecord rec;
+    /** ALSA capture straight from the codec (see MicBridge); null when using AudioRecord */
+    private java.io.FileInputStream alsa;
+    private boolean useAlsa;
+    /** silent output stream + mixer route assert, only meaningful on the AudioRecord path */
+    private final MicWarmTrack warm = new MicWarmTrack();
     private EchoCanceler ec;
     private HeadSource head;
     private Object[] hwEffects;
@@ -135,9 +140,10 @@ public class AsrLink {
     /**
      * Software AGC: the rk817 codec exposes no capture gain control, and measured
      * levels for normal speech at arm's length sit at 900-1300 while quiet speech
-     * drops to ~200 - below the endpointing bar. Normalise every frame toward
-     * AGC_TARGET_VS (cap 8x, smoothed) so both the VAD and whisper hear speech at a
-     * consistent level. off via config ("asr_agc").
+     * drops to ~200. Normalise every frame toward AGC_TARGET_VS (cap 8x, smoothed) so
+     * *whisper* hears speech at a consistent level - the VAD deliberately stays on the
+     * raw level, otherwise the gain it applies to room silence erases the margin.
+     * off via config ("asr_agc").
      */
     private static final int AGC_TARGET_VS = 1300;
     private static final double AGC_MAX_GAIN = 8.0;
@@ -492,14 +498,32 @@ public class AsrLink {
     private void openCapture() {
         ConfigStore cfg = ConfigStore.get(ctx);
         int bufSize = Math.max(FRAME * 4, 8192);
-        int src = EchoTest.source(cfg.asrSource());
-        rec = new AudioRecord(src, RATE,
-                AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2);
-        if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-            main.post(() -> cb.onFinal(""));
-            return;
+        // Remeasured 2026-12-16: the mic on this board *is* on the PDM input (card 0 device
+        // 1) and that is exactly what the vendor HAL feeds AudioRecord - the probe records
+        // real speech at every rate (rms 700-1100, peak ~27k). The unwired one is the rk817
+        // I2S capture (dev 0): a flat ~220 code floor plus a little speaker crosstalk.
+        // Pointing the ALSA bridge at dev 0 is what made the pen deaf, not the hardware.
+        String want = cfg.asrCapture();
+        if (!want.equals("android")) {
+            alsa = MicBridge.open(900);
+            useAlsa = alsa != null;
         }
-        attachHwEffects(cfg.aecMode());
+        boolean path = false, warmOn = false;
+        if (!useAlsa) {
+            // Both default off: the HAL re-asserts "Capture MIC Path" itself when the input
+            // stream starts, and an unprivileged app cannot touch the mixer anyway.
+            path = !cfg.micPath() || MicPath.ensure();
+            warmOn = cfg.micWarm() && warm.start();
+            int src = EchoTest.source(cfg.asrSource());
+            rec = new AudioRecord(src, RATE,
+                    AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 2);
+            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                warm.stop();
+                main.post(() -> cb.onFinal(""));
+                return;
+            }
+            attachHwEffects(cfg.aecMode());
+        }
         if (ec != null) ec.resetCapture();
         skipPrerollMs = Math.max(0, cfg.asrPrerollMs());
         callVadMs = cfg.callVadMs();
@@ -516,9 +540,11 @@ public class AsrLink {
         preIdx = preCount = 0;
         preroll = new byte[PREROLL_FRAMES][];
         capturing = true;
-        rec.startRecording();
+        if (rec != null) rec.startRecording();
         main.post(() -> cb.onCapturing(true));
-        Log.i("AsrLink", "capture open vadMs=" + vadMs + " source=" + cfg.asrSource());
+        Log.i("AsrLink", "capture open vadMs=" + vadMs + " cap=" + (useAlsa ? "alsa" : "android")
+                + (useAlsa ? "" : " source=" + cfg.asrSource()
+                        + " warm=" + warmOn + " micPath=" + path));
         captureThread = new Thread(this::captureLoop, "asr-capture");
         captureThread.setPriority(Thread.NORM_PRIORITY + 1);
         captureThread.start();
@@ -527,6 +553,8 @@ public class AsrLink {
     private void stopCapture() {
         capturing = false;
         turnOpen = false;
+        warm.stop();
+        closeCap();
         try {
             if (rec != null) rec.stop();
             releaseHwEffects();
@@ -541,6 +569,37 @@ public class AsrLink {
         main.post(() -> cb.onCapturing(false));
     }
 
+    /**
+     * One blocking read from whichever source is open. The fifo hands out bytes as the
+     * codec produces them, so we fill the whole frame ourselves (short reads are normal).
+     *
+     * @return bytes read, 0 for "nothing yet", -1 for "source is gone"
+     */
+    private int capRead(byte[] buf) {
+        if (alsa == null) return rec.read(buf, 0, buf.length);
+        int off = 0;
+        try {
+            while (off < buf.length) {
+                int n = alsa.read(buf, off, buf.length - off);
+                if (n < 0) return off > 0 ? off : -1;                 // EOF: helper died
+                if (n > 0) off += n;
+            }
+        } catch (java.io.IOException e) {
+            return off > 0 ? off : -1;
+        }
+        return off;
+    }
+
+    private void closeCap() {
+        java.io.FileInputStream f = alsa;
+        alsa = null;
+        useAlsa = false;
+        if (f != null) {
+            try { f.close(); } catch (Exception ignored) {}
+        }
+        MicBridge.close();
+    }
+
     private void captureLoop() {
         byte[] buf = new byte[FRAME * 2 * 2];          // 200ms stereo
         byte[] mono = new byte[FRAME * 2];             // 200ms mono
@@ -548,15 +607,19 @@ public class AsrLink {
         boolean swAec = ec != null && useSw();
         boolean byVad = false;
         while (capturing) {
-            int n = rec.read(buf, 0, buf.length);      // bytes
-            if (n <= 0) continue;
+            int n = capRead(buf);
+            if (n < 0) {
+                Log.w("AsrLink", "capture source ended mid-take");
+                break;
+            }
+            if (n == 0) continue;
             int samples = n / 4;                        // stereo16
             long sum = 0;
             int max = 0;
             for (int i = 0; i < samples; i++) {
                 int l = (buf[i*4] & 0xff) | (buf[i*4+1] << 8);
                 int r = (buf[i*4+2] & 0xff) | (buf[i*4+3] << 8);
-                int m = (l + r) / 2;
+                int m = useAlsa ? l : (l + r) / 2;    // pcm0c carries the mic on the left only
                 smono[i] = (short) m;
                 mono[i*2] = (byte) (m & 0xff);
                 mono[i*2+1] = (byte) ((m >> 8) & 0xff);
@@ -583,13 +646,19 @@ public class AsrLink {
                             ec.cancelDb(), ec.delayMs());
                 }
             }
-            // mean |sample| of what we actually stream (post preroll / AEC), AGC-normalised
-            int vs = 0;
+            // mean |sample| of what we actually stream (post preroll / AEC).
+            // The endpointer runs on the *raw* level: AGC drives silence up toward
+            // AGC_TARGET_VS as well, so it lifts the learned noise floor by the same factor
+            // it lifts speech and nothing stays above the bar - that is how a real sentence
+            // came out as "nothing voiced, skipping the request" (2026-12-16: the mic was at
+            // rms ~700 while the take logged voiced=0ms).
+            int vsRaw = 0;
             for (int i = 0; i < samples; i++) {
                 short s = smono[i];
-                vs += s < 0 ? -s : s;
+                vsRaw += s < 0 ? -s : s;
             }
-            vs = vs / Math.max(1, samples);
+            vsRaw = vsRaw / Math.max(1, samples);
+            int vs = vsRaw;
             if (agc) {
                 double target = Math.max(1.0, (double) AGC_TARGET_VS / Math.max(1, vs));
                 if (target > AGC_MAX_GAIN) target = AGC_MAX_GAIN;
@@ -611,7 +680,7 @@ public class AsrLink {
                 // call mode: nothing is uploaded until a turn opens. Streaming the whole
                 // time would let the server endpoint the room noise on its own, which turns
                 // an idle pen into "嗯 / 嗯 / 嗯" -> the AI answers itself -> a feedback loop.
-                callFrame(mono, samples, vs, System.currentTimeMillis());
+                callFrame(mono, samples, vsRaw, System.currentTimeMillis());
                 continue;
             }
             if (capHttp) appendHttp(mono, samples);
@@ -620,7 +689,7 @@ public class AsrLink {
                 if (w != null && wsOpen) w.send(ByteString.of(mono, 0, samples * 2));
             }
             if (vadMs > 0) {
-                int level = vs;
+                int level = vsRaw;
                 long now = System.currentTimeMillis();
                 boolean held = pttHeld;
                 // held key = the speaker decides when it ends (only the 30 s ceiling bites);
@@ -629,7 +698,7 @@ public class AsrLink {
                     byVad = true;
                     Log.i("AsrLink", "endpoint: total=" + (now - capStartMs)
                             + "ms lastVoice=" + (now - lastVoiceMs)
-                            + "ms floor=" + (noiseFloor + noiseFloor + 200)
+                            + "ms floor=" + (noiseFloor + noiseFloor + 120)
                             + " level=" + level + " voiced=" + voicedMs + "ms"
                             + (held ? " held-cap" : ""));
                     break;
@@ -809,6 +878,7 @@ public class AsrLink {
      */
     private void attachHwEffects(String mode) {
         if (!(mode.equals("hw") || mode.equals("both"))) return;
+        if (rec == null) return;                // the ALSA path has no audio session
         int session = rec.getAudioSessionId();
         java.util.List<Object> made = new java.util.ArrayList<>();
         try {

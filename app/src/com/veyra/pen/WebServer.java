@@ -237,7 +237,7 @@ public class WebServer {
                         "asr_mode", "tts_mode", "asr_model", "tts_model",
                         "mcp_enabled", "mcp_servers", "mcp_max_calls",
                         "aec_mode", "asr_source", "asr_preroll_ms", "asr_vad_ms",
-                        "asr_agc",
+                        "asr_agc", "asr_capture", "mic_warm", "mic_path",
                         "call_mode", "call_vad_ms", "call_barge_ms"})
                     if (o.has(k)) {
                         String v = o.optString(k);
@@ -254,8 +254,16 @@ public class WebServer {
                 return json(metricsJson());
             if (method.equals("POST") && path.startsWith("/api/test/"))
                 return json(runTest(path.substring("/api/test/".length())));
-            if (method.equals("POST") && path.equals("/api/audio_test"))
-                return json(MicProbe.probe(ctx, 16000, 2, 3000));
+            if (method.equals("POST") && path.equals("/api/audio_test")) {
+                // rate/ch are settable so the page can compare input profiles: on this unit
+                // every rate from 8k to 48k and mono/stereo all carry real mic audio
+                // (measured 2026-12-16), so the defaults stay at 16k/2
+                JSONObject q = body == null || body.isEmpty() ? new JSONObject() : new JSONObject(body);
+                int rate = q.optInt("rate", 16000);
+                int ch = q.optInt("ch", 2);
+                int ms = Math.max(500, Math.min(5000, q.optInt("ms", 3000)));
+                return json(MicProbe.probe(ctx, rate, ch, ms));
+            }
             if (method.equals("POST") && path.equals("/api/models"))
                 return json(fetchModels(body));
             if (method.equals("POST") && path.equals("/api/voices"))
