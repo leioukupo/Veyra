@@ -48,8 +48,8 @@ public class AsrLink {
     /** endpointing guards: never listen forever, never listen to an empty room forever */
     // the long-press release opens a hands-free window, so "getting comfortable before
     // speaking" must not cost the turn (2026-12-02: 长按后松手就一直讲，直到说完)
-    private static final int MAX_UTTER_MS = 60000;
-    private static final int EMPTY_GIVEUP_MS = 15000;
+    private static final int MAX_UTTER_MS = 30000;
+    private static final int EMPTY_GIVEUP_MS = 8000;
 
     private final Context ctx;
     private final Callback cb;
@@ -126,6 +126,10 @@ public class AsrLink {
     private volatile int vadMs;
     private volatile long capStartMs, lastVoiceMs;
     private volatile boolean voicedAny, finishing;
+    /** 1 Hz "what is this take hearing right now" - the only way to tell a stuck-open take
+     *  (level above the bar forever, or a key that never released) from a dead mic */
+    private volatile long takeLogMs;
+    private volatile int takeMax;
     // the talk key is physically down: endpointing is pinned off while it stays so
     private volatile boolean pttHeld;
     private volatile int voicedMs;
@@ -248,6 +252,8 @@ public class AsrLink {
         voicedMs = 0;
         pttHeld = false;
         noiseFloor = 220;
+        takeLogMs = 0;
+        takeMax = 0;
         utterStartMs = System.currentTimeMillis();
         try {
             sendText(new JSONObject().put("type", "reset").toString());
@@ -403,7 +409,7 @@ public class AsrLink {
         }
         boolean speaking = speakerBusy;
         boolean tail = now - speakerQuietMs < SPEAKER_TAIL_HOLDOFF_MS;
-        if (!speaking && !tail) noiseFloor = Math.max(60, Math.min(4000, (int) (noiseFloor * 0.85 + level * 0.15)));
+        if (!speaking && !tail) noiseFloor = Math.max(80, Math.min(4000, (int) (noiseFloor * 0.85 + level * 0.15)));
         // track the average, not the peak: one loud syllable must not make the rest of the
         // answer unbargable (a plain max-with-decay did exactly that, threshold -> 4000)
         if (speaking) echoLevel = (int) (echoLevel * 0.65 + level * 0.35);
@@ -544,7 +550,7 @@ public class AsrLink {
         main.post(() -> cb.onCapturing(true));
         Log.i("AsrLink", "capture open vadMs=" + vadMs + " cap=" + (useAlsa ? "alsa" : "android")
                 + (useAlsa ? "" : " source=" + cfg.asrSource()
-                        + " warm=" + warmOn + " micPath=" + path));
+                        + " warm=" + warmOn + " micPathCfg=" + cfg.micPath() + " micPathOk=" + path));
         captureThread = new Thread(this::captureLoop, "asr-capture");
         captureThread.setPriority(Thread.NORM_PRIORITY + 1);
         captureThread.start();
@@ -692,6 +698,14 @@ public class AsrLink {
                 int level = vsRaw;
                 long now = System.currentTimeMillis();
                 boolean held = pttHeld;
+                if (level > takeMax) takeMax = level;
+                if (now - takeLogMs >= 1000) {
+                    takeLogMs = now;
+                    Log.i("AsrLink", "take t=" + (now - capStartMs) + "ms lvl=" + level
+                            + " max=" + takeMax + " nf=" + noiseFloor
+                            + " thr=" + (noiseFloor + noiseFloor + 120)
+                            + " voiced=" + voicedMs + "ms held=" + held);
+                }
                 // held key = the speaker decides when it ends (only the 30 s ceiling bites);
                 // released key = silence endpointing decides
                 if (held ? now - capStartMs >= MAX_UTTER_MS : vadEnded(level, now)) {
@@ -751,7 +765,10 @@ public class AsrLink {
             voicedMs += FRAME_MS;
             return now - capStartMs >= MAX_UTTER_MS;
         }
-        noiseFloor = Math.min(4000, (int) (noiseFloor * 0.85 + level * 0.15));
+        // never let the floor chase an empty room down: nf=4 would put the endpointing bar
+        // at 2*nf+120=128, and this mic's idle hiss (~200+) then reads as speech forever,
+        // so a finished sentence never endpoints (2026-12-16 "说完了，不结束转文字")
+        noiseFloor = Math.max(80, Math.min(4000, (int) (noiseFloor * 0.85 + level * 0.15)));
         if (voicedAny) return now - lastVoiceMs >= pauseWindowMs();
         return now - capStartMs >= EMPTY_GIVEUP_MS;
     }
