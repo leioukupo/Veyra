@@ -199,7 +199,9 @@ public class TtsEngine {
         if (text == null || text.trim().isEmpty()) return;
         resetQueues();
         lastText = text;
-        for (String c : split(Md.speakable(text))) enqueue(c);
+        // say() before speakable(): speakable throws '~' away and that is what marks "-3~1℃"
+        // as a range; enqueue() normalizes again (idempotent) for the streaming path
+        for (String c : split(Md.speakable(Speech.say(text)))) enqueue(c);
         finished = true;
         if (queue.isEmpty()) { setState("idle"); return; }
         setState("speaking");
@@ -278,7 +280,9 @@ public class TtsEngine {
 
     /** Clean one sentence and queue it; false when nothing is left to say. */
     private boolean enqueue(String raw) {
-        String clean = Md.speakable(raw);
+        // Speech.say runs BEFORE Md.speakable(): speakable drops markdown noise including '~',
+        // and that is exactly the character that tells us "-3~1℃" is a range (2026-12-17)
+        String clean = Md.speakable(Speech.say(raw));
         if (clean.isEmpty()) return false;
         synchronized (lock) {
             queue.add(clean);
@@ -288,6 +292,23 @@ public class TtsEngine {
 
     private static final char[] SPLIT = {'。', '！', '？', '；', '.', '!', '?', '\n', '、'};
 
+    /**
+     * Sentence end at i - a dot between two digits is a decimal point, not a full stop.
+     * Without this "气温3.5度" was cut into "气温3" + "5度" and read as "三" then "五点"
+     * (2026-12-17), which is also why every decimal sounded wrong.
+     */
+    static boolean boundary(CharSequence s, int i) {
+        char c = s.charAt(i);
+        boolean hit = false;
+        for (char p : SPLIT) if (c == p) { hit = true; break; }
+        if (!hit) return false;
+        if (c == '.' && i == s.length() - 1) return false;   // "…3." at the end: wait for more
+        if (c == '.' && i > 0 && i + 1 < s.length()
+                && Character.isDigit(s.charAt(i - 1)) && Character.isDigit(s.charAt(i + 1)))
+            return false;
+        return true;
+    }
+
     /** Split a complete text into <=60-char sentence chunks. */
     static List<String> split(String text) {
         List<String> out = new ArrayList<>();
@@ -295,9 +316,7 @@ public class TtsEngine {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             cur.append(c);
-            boolean end = false;
-            for (char s : SPLIT) if (c == s) { end = true; break; }
-            if (end || cur.length() >= 60) {
+            if (boundary(text, i) || cur.length() >= 60) {
                 String t = cur.toString().trim();
                 if (!t.isEmpty()) out.add(t);
                 cur.setLength(0);
@@ -314,10 +333,7 @@ public class TtsEngine {
         while (true) {
             int end = -1;
             for (int i = 8; i < buf.length(); i++) {
-                char c = buf.charAt(i);
-                boolean boundary = (c == '。' || c == '！' || c == '？' || c == '；'
-                        || c == '.' || c == '!' || c == '?' || c == '\n' || c == '、');
-                if (boundary) { end = i; break; }
+                if (boundary(buf, i)) { end = i; break; }
             }
             if (end < 0 && buf.length() >= 60) end = 59;
             if (end < 0) break;
@@ -360,6 +376,11 @@ public class TtsEngine {
                         String nxt = queue.peek();
                         if (sb.length() + nxt.length() > cap) break;
                         queue.poll();
+                        // a markdown bullet line ends with no punctuation at all, so packing
+                        // two of them together ran them into one breath ("…有会明早 10:30…",
+                        // 2026-12-17). Give the voice a pause wherever the text has none.
+                        if (sb.length() > 0 && "。！？；，、：.!?".indexOf(sb.charAt(sb.length() - 1)) < 0)
+                            sb.append('，');
                         sb.append(nxt);
                     }
                     text = sb.toString();

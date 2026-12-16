@@ -357,10 +357,9 @@ public class CoreService extends android.app.Service {
                 int start = 0;
                 int n = aiStream.length();
                 for (int i = 0; i < n; i++) {
-                    char c = aiStream.charAt(i);
-                    boolean boundary = (c == '。' || c == '！' || c == '？' || c == '；'
-                            || c == '.' || c == '!' || c == '?' || c == '\n');
-                    if (boundary && i - start >= 4) {
+                    // same rule as TtsEngine: a dot between digits is a decimal point, and cutting
+                    // there is exactly what made "3.5度" come out as two separate utterances
+                    if (TtsEngine.boundary(aiStream, i) && i - start >= 4) {
                         buf.append(aiStream, start, i + 1);
                         start = i + 1;
                     }

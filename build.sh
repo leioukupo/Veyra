@@ -82,6 +82,9 @@ if command -v node >/dev/null 2>&1; then
   NODE_PATH="jsdom/node_modules:$NODE_PATH" node tools/page-check.js web/index.html || exit 1
 fi
 
+echo "== spoken-number check"
+python3 tools/speech-check.py || exit 1
+
 echo "== api check (JDK-only members leaking into API 27)"
 DEXDUMP=$BT/dexdump python3 tools/api-check.py $OUT/work/dex/classes.dex $PLATFORM
 echo "OK: $APK ($(du -h $APK | cut -f1))"
