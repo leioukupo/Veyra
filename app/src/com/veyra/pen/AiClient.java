@@ -495,16 +495,20 @@ public class AiClient {
 
     // ---------- intent routing ----------
 
-    /** groups offered whatever was asked (none: an offered tool is a tool the model
-     *  will call, and one needless memory read costs a whole extra round ≈ 5 s) */
+    /** Groups offered whatever was asked. Empty on purpose: measured 2026-12-16, offering
+     *  the 7 memory tools on every turn made the model read memory for "1+1" and "讲个冷笑话"
+     *  anyway (1 round ≈ +5 s each, 5.6 s -> 10.3 s). Instead the router's memory words cover
+     *  the questions that really are about the past, and the system prompt forbids the model
+     *  from narrating which tools it was given - that is what made "你还在吗" answer
+     *  "这一轮没有记忆 MCP" out loud. */
     private static final String[] ROUTE_ALWAYS = { };
     /** tool-name group -> words in the question that make that group relevant.
      *  The group is the part before the first '-', e.g. "hefeng-get_weather_now" -> "hefeng".
      *  Feeding 119 tools costs 13.7k prompt tokens per round; the pen only ever needs a
      *  handful of groups per question (measured 2026-12-16: 30 tools = 6.8k). */
     private static final String[][] ROUTE_WORDS = {
-        { "memory",     "记忆,记得,记住,上次,之前,刚才,我叫,名字,喜欢,习惯,提醒,历史,聊过,说过,收藏" },
-        { "hefeng",     "天气,气象,气温,温度,湿度,下雨,下雪,预报,穿,冷,热,风力,空气,污染,pm2.5,uv,防晒,weather" },
+        { "memory",     "记忆,记得,记住,还记得,上次,之前,刚才,我叫,名字,喜欢,习惯,提醒,历史,聊过,说过,收藏,你是谁,认识我,还在吗,你在吗,在不在,聊到哪" },
+        { "hefeng",     "天气,气象,气温,温度,湿度,下雨,下雪,预报,穿衣,穿什么,好冷,太冷,冷不冷,好热,太热,热不热,风力,空气质量,污染,pm2.5,uv,防晒,weather" },
         { "amap",       "天气,气象,温度,附近,周边,地址,在哪,位置,地图,导航,怎么走,路线,公交,地铁,开车,骑行,距离,多远,geo,amap" },
         { "tavily",     "搜索,搜一下,查,找一下,新闻,最新,是什么,为什么,谁,意思,资料,价格,排行,推荐,了解,what,who,how" },
         { "miot",       "灯,空调,插座,开关,窗帘,扫地机,净化器,加湿器,电视,热水器,米家,设备,家里,冰箱,风扇,水温" },
@@ -531,16 +535,14 @@ public class AiClient {
                 if (!w.isEmpty() && s.contains(w)) { want.add(rw[0]); break; }
             }
         }
+        // nothing but the always-on groups matched: a plain question can still need a
+        // search, so add the search group (measured: 13 tools, not the whole catalog)
+        if (want.equals(new java.util.LinkedHashSet<>(java.util.Arrays.asList(ROUTE_ALWAYS))))
+            for (String[] rw : ROUTE_WORDS) if ("tavily".equals(rw[0])) want.add(rw[0]);
         List<McpClient.Tool> out = new ArrayList<>();
         for (McpClient.Tool t : all)
             if (want.contains(toolGroup(t.name))) out.add(t);
-        if (!out.isEmpty()) return out;
-        // nothing matched: fall back to the search group only (a general lookup can still
-        // be answered) rather than re-offering the whole catalog
-        List<McpClient.Tool> search = new ArrayList<>();
-        for (McpClient.Tool t : all)
-            if ("tavily".equals(toolGroup(t.name))) search.add(t);
-        return search.isEmpty() ? all : search;
+        return out.isEmpty() ? all : out;
     }
 
     private static String cap(String s, int max) {
@@ -690,7 +692,12 @@ public class AiClient {
                     + "禁止把调用写成正文文本（如 <tool_call>、<parameter …>、{\"tool\":…}），"
                     + "也禁止声称自己没有工具。工具报错时如实说明，不要编造数据。"
                     + "**不需要外部信息时就不要调用工具**：闲聊、算术、常识、翻译直接回答，"
-                    + "也不要为了「先看看记忆」而调用工具——每次调用都会多花一整轮。回答简短、口语化。");
+                    + "也不要为了「先看看记忆」而调用工具——每次调用都会多花一整轮。回答简短、口语化。"
+                    + "**不要谈论你这一轮有哪些工具**（不要说「没有记忆工具 / 只有搜索工具」这类话），"
+                    + "需要外部信息就直接调用，不需要就当工具不存在；"
+                    + "也不要在回答里复盘自己上一轮的判断或对助手自己的表现做旁白。"
+                    + "记忆工具只有在问题真的指向过去时才用（我之前说过 / 记得吗 / 我的习惯偏好 / 我们聊到哪）；"
+                    + "算术、常识、闲聊、天气、查询都算不得『指向过去』，那种情况直接回答。");
         }
         return sb.toString();
     }
